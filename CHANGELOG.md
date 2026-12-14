@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.0 – 2026-12-14
+
+- Program icon for the exe (mouse with a green battery), shown in Explorer, Start menu and Task Manager.
+- `tools\make-icon.ps1` generates `app.ico` from code.
+
 ## 1.0.0 – 2026-12-14
 
 First public release.

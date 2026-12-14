@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="docs/icon.png" alt="MxAkku icon" width="96">
+
 # MxAkku
 
 **Your Logitech mouse battery, right in the Windows taskbar.**
@@ -7,7 +9,7 @@
 [![Latest release](https://img.shields.io/github/v/release/JanHeinemannSH/MxAkku?label=download)](https://github.com/JanHeinemannSH/MxAkku/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/JanHeinemannSH/MxAkku/total)](https://github.com/JanHeinemannSH/MxAkku/releases)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6)
-![Size](https://img.shields.io/badge/size-~22%20KB-brightgreen)
+![Size](https://img.shields.io/badge/size-~80%20KB-brightgreen)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 <img src="docs/demo.gif" alt="MxAkku tray icon: battery level drops, low battery warning, then charging" width="760">
@@ -16,7 +18,7 @@
 
 Ever had your MX Master die in the middle of a meeting? MxAkku puts the battery level
 where you can actually see it: a tiny icon next to the clock, with the percentage and a
-colour-coded battery. One 22 KB exe. No Logi Options+, no installer, no background service,
+colour-coded battery. One small exe (under 80 KB). No Logi Options+, no installer, no background service,
 no internet.
 
 > *Akku* is German for "battery".
@@ -103,6 +105,12 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 ```
 
 The exe lands in `bin\MxAkku.exe`.
+
+The program icon `app.ico` is generated too:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\make-icon.ps1
+```
 
 To regenerate the demo GIF (needs [ffmpeg](https://ffmpeg.org/)):
 

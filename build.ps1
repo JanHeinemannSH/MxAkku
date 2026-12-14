@@ -6,6 +6,7 @@ if (-not (Test-Path $csc)) { $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framewo
 $out = Join-Path $PSScriptRoot 'bin'
 New-Item -ItemType Directory -Force $out | Out-Null
 & $csc /nologo /target:winexe /optimize /r:System.Windows.Forms.dll /r:System.Drawing.dll `
+    "/win32icon:$(Join-Path $PSScriptRoot 'app.ico')" `
     "/out:$out\MxAkku.exe" (Join-Path $PSScriptRoot 'MxAkku.cs')
 if ($LASTEXITCODE -ne 0) { throw "Build failed" }
 Write-Host "Built $out\MxAkku.exe"
