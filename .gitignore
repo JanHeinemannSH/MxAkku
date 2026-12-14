@@ -1,7 +1,11 @@
-# Programm wird als Release hochgeladen, nicht ins Repository
+# Build output (the exe is published as a GitHub release)
+bin/
 *.exe
 *.pdb
 
-# Ausgaben von --test und --debug (debug.txt enthält Geräte-Kennungen)
+# Output of --test and --debug (debug.txt contains device identifiers)
 test.txt
 debug.txt
+
+# Temporary frames for the demo GIF
+docs/frames/

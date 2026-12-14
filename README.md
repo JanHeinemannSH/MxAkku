@@ -1,62 +1,132 @@
+<div align="center">
+
 # MxAkku
 
-Kleines Windows-Programm, das den Akkustand einer Logitech-Maus im Infobereich der Taskleiste anzeigt.
-Getestet mit der MX Master 3S. Andere Logitech-Mäuse mit HID++ 2.0 sollten auch gehen.
+**Your Logitech mouse battery, right in the Windows taskbar.**
 
-![Vorschau der Symbole](vorschau.png)
+[![Latest release](https://img.shields.io/github/v/release/JanHeinemannSH/MxAkku?label=download)](https://github.com/JanHeinemannSH/MxAkku/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/JanHeinemannSH/MxAkku/total)](https://github.com/JanHeinemannSH/MxAkku/releases)
+![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6)
+![Size](https://img.shields.io/badge/size-~22%20KB-brightgreen)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-## Was die App zeigt
+<img src="docs/demo.gif" alt="MxAkku tray icon: battery level drops, low battery warning, then charging" width="760">
 
-- Prozentzahl oben, Batterie mit 5 Balken unten.
-- Farbe nach Ladestand: grün, gelb, orange, rot.
-- Blau mit Blitz, wenn die Maus lädt.
-- `?` in Grau, wenn die Maus nicht erreichbar ist (schläft oder ist aus).
-- Hinweis bei 15 % oder weniger.
-- Passt sich an helle und dunkle Taskleiste an.
+</div>
 
-Die App fragt alle 5 Minuten nach, beim Laden jede Minute.
+Ever had your MX Master die in the middle of a meeting? MxAkku puts the battery level
+where you can actually see it: a tiny icon next to the clock, with the percentage and a
+colour-coded battery. One 22 KB exe. No Logi Options+, no installer, no background service,
+no internet.
 
-## Verbindung
+> *Akku* is German for "battery".
 
-- Logi Bolt- oder Unifying-Empfänger
-- Bluetooth direkt
+## Features
 
-## Bedienung
+- **Percentage at a glance**: the number sits right in the tray icon.
+- **Colour-coded battery**: green, yellow, orange, red.
+- **Charging indicator**: blue battery with a lightning bolt.
+- **Low battery warning**: a Windows notification at 15 % or less.
+- **Light and dark taskbar**: the icon follows your Windows theme.
+- **Sharp at any scaling**: drawn pixel-exact for 16, 24 and 32 px.
+- **Smart polling**: every 5 minutes, every minute while charging.
+- **Start with Windows**: one click in the tray menu.
+- **Tiny and private**: a single exe, no network access, no telemetry, no admin rights.
+- **English and German UI**: follows your Windows display language.
 
-Rechtsklick auf das Symbol:
+<p align="center"><img src="docs/preview.png" alt="All icon states at 16, 24 and 32 px on dark and light taskbars" width="600"></p>
 
-- **Jetzt aktualisieren**
-- **Mit Windows starten** (Eintrag unter `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`)
-- **Beenden**
+## Supported devices
 
-Doppelklick auf das Symbol aktualisiert ebenfalls.
+| Connection | Status |
+|---|---|
+| Logi Bolt receiver | ✅ |
+| Unifying receiver | ✅ |
+| Bluetooth (direct) | ✅ |
+
+Tested with the **Logitech MX Master 3S**. Other Logitech mice and keyboards that speak
+HID++ 2.0 and report their battery via feature `0x1004` (Unified Battery) or `0x1000`
+(Battery Status) should work too, for example MX Master 3, MX Anywhere 3 or MX Keys.
+Tried another device? Please [open an issue](https://github.com/JanHeinemannSH/MxAkku/issues)
+and tell us if it worked.
 
 ## Installation
 
-`MxAkku.exe` aus den [Releases](../../releases) herunterladen und starten. Keine Installation nötig.
+1. Download `MxAkku.exe` from the [latest release](https://github.com/JanHeinemannSH/MxAkku/releases/latest).
+2. Put it in a permanent folder, for example `%LOCALAPPDATA%\MxAkku`.
+3. Double-click it. The icon appears in the tray (you may need to drag it out of the `^` overflow).
+4. Right-click the icon and tick **Start with Windows**.
 
-Die Datei ist nicht digital signiert. Windows zeigt deshalb beim ersten Start eventuell eine SmartScreen-Warnung.
+> **SmartScreen warning?** The exe is not code-signed, so Windows may show
+> "Windows protected your PC". Click **More info → Run anyway**. If you prefer,
+> [build it yourself](#build-from-source) in 10 seconds.
 
-## Selbst kompilieren
+Requires Windows 10 or 11 (uses the .NET Framework 4.x that ships with Windows).
 
-Braucht nur das .NET Framework 4.x, das in Windows enthalten ist:
+## Usage
+
+| Action | Result |
+|---|---|
+| Hover the icon | Device name, battery level, charging state, time of last update |
+| Double-click | Refresh now |
+| Right-click | Menu: **Refresh now**, **Start with Windows**, **Exit** |
+
+A grey `?` means the mouse did not answer. It is probably asleep or switched off.
+Move the mouse and the icon updates within a minute.
+
+### Command-line options
+
+| Option | What it does |
+|---|---|
+| `--test` | Reads the battery once and writes the result to `test.txt` |
+| `--debug` | Like `--test`, plus the raw HID++ traffic in `debug.txt` |
+| `--preview` | Renders all icon states into `preview.png` |
+
+## How it works
+
+MxAkku talks to the mouse directly over **HID++ 2.0**, Logitech's vendor protocol,
+using only Windows' built-in `hid.dll` and `setupapi.dll`:
+
+1. Find Logitech HID interfaces (vendor ID `0x046D`) that accept HID++ long reports.
+2. Ask the device for the index of the battery feature (`0x1004`, fallback `0x1000`).
+3. Read level and charging state, and the device name via feature `0x0005`.
+4. Draw the icon with GDI+ and update the tray.
+
+No driver, no Logitech software, no admin rights.
+
+## Build from source
+
+The C# compiler ships with Windows, so you need nothing else:
 
 ```powershell
-C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /target:winexe /optimize /r:System.Windows.Forms.dll /r:System.Drawing.dll MxAkku.cs
+powershell -ExecutionPolicy Bypass -File build.ps1
 ```
 
-## Startoptionen
+The exe lands in `bin\MxAkku.exe`.
 
-| Option | Wirkung |
-|---|---|
-| `--test` | Liest den Akku einmal und schreibt das Ergebnis in `test.txt` |
-| `--debug` | Wie `--test`, schreibt zusätzlich die HID++-Kommunikation in `debug.txt` |
-| `--preview` | Erzeugt `vorschau.png` mit allen Symbolen |
+To regenerate the demo GIF (needs [ffmpeg](https://ffmpeg.org/)):
 
-## Hinweis
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\make-demo.ps1
+```
 
-Kein offizielles Produkt von Logitech. Logitech und MX Master sind Marken der Logitech International S.A.
+## Troubleshooting
 
-## Lizenz
+- **Icon shows `?`**: wake the mouse and double-click the icon. Still `?`? Run
+  `MxAkku.exe --debug` and attach `debug.txt` to an issue.
+- **Icon not visible**: open *Settings → Personalization → Taskbar → Other system tray icons*
+  and switch MxAkku on.
+- **Wrong device shown**: MxAkku picks the first Logitech device that reports a battery.
+  Multiple devices are not supported yet.
 
-MIT, siehe [LICENSE](LICENSE).
+## Contributing
+
+Bug reports, device reports and pull requests are welcome.
+Please keep it small: one file, no dependencies.
+
+## License
+
+[MIT](LICENSE) © 2026 Jan Heinemann
+
+*Not affiliated with or endorsed by Logitech. Logitech, Logi, MX Master, Logi Bolt and
+Unifying are trademarks of Logitech International S.A.*

@@ -1,14 +1,29 @@
-// MxAkku - zeigt den Akkustand einer Logitech-Maus (HID++ 2.0) im Systemtray.
-// Kompilieren: csc /target:winexe /optimize /r:System.Windows.Forms.dll /r:System.Drawing.dll MxAkku.cs
+// MxAkku - shows the battery level of a Logitech mouse (HID++ 2.0) in the Windows system tray.
+// Build: csc /target:winexe /optimize /r:System.Windows.Forms.dll /r:System.Drawing.dll MxAkku.cs
 using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Text;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
+
+[assembly: System.Reflection.AssemblyTitle("MxAkku")]
+[assembly: System.Reflection.AssemblyDescription("Logitech mouse battery level in the Windows system tray")]
+[assembly: System.Reflection.AssemblyProduct("MxAkku")]
+[assembly: System.Reflection.AssemblyCopyright("Copyright (c) 2026 Jan Heinemann, MIT License")]
+[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.0.0.0")]
+
+// UI text: German on a German Windows, English everywhere else.
+static class L
+{
+    static readonly bool De = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "de";
+    public static string T(string en, string de) { return De ? de : en; }
+}
 
 static class Native
 {
@@ -56,7 +71,7 @@ static class Native
     public static readonly IntPtr INVALID = new IntPtr(-1);
 }
 
-// Ein offener HID++-Kanal (lange Reports, 20 Byte, Report-ID 0x11).
+// An open HID++ channel (long reports, 20 bytes, report ID 0x11).
 class HidppChannel : IDisposable
 {
     readonly IntPtr h, ev, ov, buf;
@@ -66,7 +81,7 @@ class HidppChannel : IDisposable
     public HidppChannel(string path)
     {
         h = Native.CreateFile(path, 0xC0000000, 3, IntPtr.Zero, 3, 0x40000000, IntPtr.Zero);
-        if (h == Native.INVALID) throw new Exception("Gerät nicht zu öffnen");
+        if (h == Native.INVALID) throw new Exception("Cannot open device");
         ev = Native.CreateEvent(IntPtr.Zero, true, false, null);
         ov = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(Native.OVERLAPPED)));
         buf = Marshal.AllocHGlobal(64);
@@ -96,8 +111,8 @@ class HidppChannel : IDisposable
         Marshal.Copy(data, 0, buf, LEN);
         PrepOv();
         int n;
-        if (!Native.WriteFile(h, buf, LEN, IntPtr.Zero, ov) && Marshal.GetLastWin32Error() != 997) throw new Exception("Schreiben fehlgeschlagen");
-        if (!Finish(1000, out n)) throw new Exception("Schreiben: Zeitüberschreitung");
+        if (!Native.WriteFile(h, buf, LEN, IntPtr.Zero, ov) && Marshal.GetLastWin32Error() != 997) throw new Exception("Write failed");
+        if (!Finish(1000, out n)) throw new Exception("Write timed out");
     }
 
     byte[] Read(int timeoutMs)
@@ -111,11 +126,11 @@ class HidppChannel : IDisposable
         return r;
     }
 
-    // Sendet eine HID++-2.0-Anfrage und liefert die 16 Parameter-Bytes der Antwort (oder null).
     static int swCounter;
 
-    // Jede Anfrage bekommt eine eigene Kennung (1..15). So werden verspätete Antworten
-    // auf frühere Anfragen erkannt und verworfen.
+    // Sends an HID++ 2.0 request and returns the 16 parameter bytes of the reply (or null).
+    // Every request gets its own software ID (1..15), so late replies to earlier
+    // requests are recognised and dropped.
     public byte[] Request(byte dev, byte feat, byte func, byte[] args, int timeoutMs = 1500)
     {
         byte SW = (byte)(swCounter++ % 15 + 1);
@@ -130,10 +145,10 @@ class HidppChannel : IDisposable
             int left = end - Environment.TickCount;
             if (left <= 0) return null;
             var r = Read(left);
-            if (r == null) { if (Log != null) Log.AppendLine("   (keine Antwort)"); return null; }
+            if (r == null) { if (Log != null) Log.AppendLine("   (no reply)"); return null; }
             if (Log != null) Log.AppendLine("<- " + BitConverter.ToString(r, 0, 10));
             if (r[0] != 0x11 || r[1] != dev) continue;
-            if (r[2] == 0xFF && r[3] == feat && r[4] == req[3]) return null; // HID++-Fehler
+            if (r[2] == 0xFF && r[3] == feat && r[4] == req[3]) return null; // HID++ error
             if (r[2] == feat && r[3] == req[3])
             {
                 var p = new byte[16];
@@ -153,7 +168,7 @@ class HidppChannel : IDisposable
 class BatteryInfo
 {
     public string Name;
-    public int Percent;     // -1 = unbekannt
+    public int Percent;     // -1 = unknown
     public bool Charging;
     public bool Full;
 }
@@ -195,7 +210,7 @@ static class Logi
                         Native.HIDP_CAPS c;
                         Native.HidP_GetCaps(pp, out c);
                         Native.HidD_FreePreparsedData(pp);
-                        // Empfänger (Bolt/Unifying): 0xFF00/0x0002, Bluetooth direkt: 0xFF43/0x0202
+                        // Receiver (Bolt/Unifying): 0xFF00/0x0002, direct Bluetooth: 0xFF43/0x0202
                         if (c.UsagePage == 0xFF00 && c.Usage == 0x0002) list.Add(new Candidate { Path = path });
                         else if (c.UsagePage == 0xFF43 && c.Usage == 0x0202) list.Add(new Candidate { Path = path, Bluetooth = true });
                     }
@@ -208,12 +223,12 @@ static class Logi
         return list;
     }
 
-    // Merkt sich die Feature-Nummern pro Gerät. Sie ändern sich nie.
+    // Caches the feature indexes per device. They never change.
     static readonly Dictionary<string, byte> featureCache = new Dictionary<string, byte>();
     static string currentKey;
 
-    // Liefert die Feature-Nummer, 0 wenn das Gerät das Feature nicht hat.
-    // Wirft TimeoutException, wenn das Gerät nicht antwortet.
+    // Returns the feature index, or 0 if the device does not support the feature.
+    // Throws TimeoutException if the device does not reply.
     static byte FeatureIndex(HidppChannel ch, byte dev, ushort feature)
     {
         string key = currentKey + "#" + feature;
@@ -245,7 +260,7 @@ static class Logi
 
     static BatteryInfo ReadBattery(HidppChannel ch, byte dev)
     {
-        // Feature 0x1004 "Unified Battery" (MX Master 3/3S u. a.)
+        // Feature 0x1004 "Unified Battery" (MX Master 3/3S and others)
         byte fi = FeatureIndex(ch, dev, 0x1004);
         if (fi != 0)
         {
@@ -253,13 +268,13 @@ static class Logi
             if (r != null)
             {
                 int pct = r[0];
-                if (pct == 0) // Gerät meldet nur Stufen
+                if (pct == 0) // device only reports levels
                     pct = (r[1] & 8) != 0 ? 100 : (r[1] & 4) != 0 ? 60 : (r[1] & 2) != 0 ? 20 : (r[1] & 1) != 0 ? 5 : -1;
                 return new BatteryInfo { Percent = pct, Charging = r[2] == 1 || r[2] == 2, Full = r[2] == 3 };
             }
-            return null; // Gerät hat 0x1004, hat aber nicht geantwortet: nichts raten
+            return null; // device has 0x1004 but did not reply: do not guess
         }
-        // Feature 0x1000 "Battery Status" (ältere Geräte)
+        // Feature 0x1000 "Battery Status" (older devices)
         fi = FeatureIndex(ch, dev, 0x1000);
         if (fi != 0)
         {
@@ -306,7 +321,7 @@ static class Logi
                 if (!names.TryGetValue(key, out n))
                 {
                     try { n = DeviceName(ch, dev); } catch (TimeoutException) { n = null; }
-                    if (n != null) names[key] = n; else n = "Logitech-Maus";
+                    if (n != null) names[key] = n; else n = L.T("Logitech mouse", "Logitech-Maus");
                 }
                 b.Name = n;
                 return b;
@@ -331,14 +346,14 @@ class TrayApp : ApplicationContext
     {
         ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
         var menu = new ContextMenuStrip();
-        menu.Items.Add("Jetzt aktualisieren", null, (s, e) => Refresh());
-        autostart = new ToolStripMenuItem("Mit Windows starten", null, (s, e) => ToggleAutostart()) { Checked = IsAutostart() };
+        menu.Items.Add(L.T("Refresh now", "Jetzt aktualisieren"), null, (s, e) => Refresh());
+        autostart = new ToolStripMenuItem(L.T("Start with Windows", "Mit Windows starten"), null, (s, e) => ToggleAutostart()) { Checked = IsAutostart() };
         menu.Items.Add(autostart);
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Beenden", null, (s, e) => ExitThread());
+        menu.Items.Add(L.T("Exit", "Beenden"), null, (s, e) => ExitThread());
         tray.ContextMenuStrip = menu;
         tray.DoubleClick += (s, e) => Refresh();
-        SetIcon(-1, false, "MX Akku: wird gelesen …");
+        SetIcon(-1, false, L.T("MX battery: reading …", "MX Akku: wird gelesen …"));
         tray.Visible = true;
 
         timer.Interval = 5 * 60 * 1000;
@@ -362,18 +377,19 @@ class TrayApp : ApplicationContext
     {
         if (b == null || b.Percent < 0)
         {
-            SetIcon(-1, false, "MX Akku: Maus nicht erreichbar (schläft oder aus?)");
-            timer.Interval = 60 * 1000; // bald noch einmal versuchen
+            SetIcon(-1, false, L.T("MX battery: mouse not reachable (asleep or off?)", "MX Akku: Maus nicht erreichbar (schläft oder aus?)"));
+            timer.Interval = 60 * 1000; // try again soon
             return;
         }
-        timer.Interval = (b.Charging ? 1 : 5) * 60 * 1000; // beim Laden jede Minute
+        timer.Interval = (b.Charging ? 1 : 5) * 60 * 1000; // every minute while charging
         int p = b.Percent;
-        string state = b.Charging ? " (lädt)" : b.Full ? " (voll)" : "";
-        SetIcon(p, b.Charging, b.Name + ": " + p + " %" + state + "\nStand: " + DateTime.Now.ToString("HH:mm"));
+        string state = b.Charging ? L.T(" (charging)", " (lädt)") : b.Full ? L.T(" (full)", " (voll)") : "";
+        SetIcon(p, b.Charging, b.Name + ": " + p + " %" + state + "\n" + L.T("Updated: ", "Stand: ") + DateTime.Now.ToString("HH:mm"));
 
         if (p <= 15 && !b.Charging && !warned)
         {
-            tray.ShowBalloonTip(5000, "Maus-Akku fast leer", b.Name + ": noch " + p + " %. Bitte bald laden.", ToolTipIcon.Warning);
+            tray.ShowBalloonTip(5000, L.T("Mouse battery low", "Maus-Akku fast leer"),
+                b.Name + L.T(": " + p + " % left. Please charge soon.", ": noch " + p + " %. Bitte bald laden."), ToolTipIcon.Warning);
             warned = true;
         }
         if (p > 20 || b.Charging) warned = false;
@@ -422,7 +438,7 @@ class TrayApp : ApplicationContext
     }
 }
 
-// Zeichnet das Tray-Symbol: Zahl oben, Batterie mit 5 Balken unten (Variante B).
+// Draws the tray icon: number on top, battery with 5 bars below.
 static class IconPainter
 {
     public static bool LightTaskbar()
@@ -461,7 +477,7 @@ static class IconPainter
             g.Clear(Color.Transparent);
             g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;
 
-            // Batterie (unten)
+            // Battery (bottom)
             int stroke = Math.Max(1, (int)Math.Round(2 * k));
             int by = (int)Math.Round(18 * k), bh = size - by;
             if (bh < 6) { by = size - 6; bh = 6; }
@@ -469,7 +485,7 @@ static class IconPainter
             int gap = Math.Max(1, (int)Math.Round(k));
             int nubW = Math.Max(2, (int)Math.Round(3 * k));
             int iwMax = size - nubW - 2 * pad;
-            // Balken müssen ganze Pixel breit sein: 5 Balken, bei sehr kleinen Symbolen 4
+            // Bars must be whole pixels wide: 5 bars, 4 on very small icons
             int n = (iwMax - 4 * gap) / 5 >= 2 ? 5 : 4;
             int w = (iwMax - (n - 1) * gap) / n;
             int iw = n * w + (n - 1) * gap, bw = iw + 2 * pad;
@@ -489,7 +505,7 @@ static class IconPainter
                 using (var br = new SolidBrush(i < full ? c : empty))
                     g.FillRectangle(br, ix + i * (w + gap), iy, w, Math.Max(1, ih));
 
-            // Zahl (oben), exakt in den freien Bereich eingepasst
+            // Number (top), scaled to fit the free area exactly
             string t = percent < 0 ? "?" : percent.ToString();
             float areaH = by - Math.Max(1, (int)Math.Round(1.5f * k));
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
@@ -510,7 +526,7 @@ static class IconPainter
                 using (var br = new SolidBrush(textCol)) g.FillPath(br, path);
             }
 
-            // Blitz beim Laden, mitten auf der Batterie
+            // Lightning bolt while charging, centred on the battery
             if (charging && percent >= 0)
             {
                 float h = bh * 1.1f, w2 = h * 0.62f, cx = bx + bw / 2f, cy = by + bh / 2f - bh * 0.06f;
@@ -535,7 +551,7 @@ static class Program
     {
         if (args.Length > 0 && args[0] == "--preview")
         {
-            // Vorschaubild aller Stände in 16/24/32 px, 4-fach vergrößert, dunkle und helle Taskleiste
+            // Preview sheet of all states at 16/24/32 px, 4x zoom, dark and light taskbar
             int[] ps = { 100, 75, 50, 25, 5, 60, -1 };
             int[] sizes = { 16, 24, 32 };
             const int Z = 4, cell = 32 * Z + 12;
@@ -554,7 +570,7 @@ static class Program
                             using (var b = IconPainter.Draw(sizes[si], ps[pi], pi == 5, li == 1))
                                 g.DrawImage(b, x + 6, y + 6, sizes[si] * Z, sizes[si] * Z);
                         }
-                sheet.Save(System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "vorschau.png"));
+                sheet.Save(System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "preview.png"));
             }
             return;
         }
@@ -564,7 +580,7 @@ static class Program
             var b = Logi.Query();
             if (HidppChannel.Log != null)
                 System.IO.File.WriteAllText(System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "debug.txt"), HidppChannel.Log.ToString());
-            string msg = b == null ? "Keine Maus gefunden." : b.Name + ": " + b.Percent + " %, lädt=" + b.Charging + ", voll=" + b.Full;
+            string msg = b == null ? "No mouse found." : b.Name + ": " + b.Percent + " %, charging=" + b.Charging + ", full=" + b.Full;
             System.IO.File.WriteAllText(System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "test.txt"), msg);
             return;
         }
