@@ -1,0 +1,579 @@
+// MxAkku - zeigt den Akkustand einer Logitech-Maus (HID++ 2.0) im Systemtray.
+// Kompilieren: csc /target:winexe /optimize /r:System.Windows.Forms.dll /r:System.Drawing.dll MxAkku.cs
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Text;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+static class Native
+{
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SP_DEVICE_INTERFACE_DATA { public int cbSize; public Guid InterfaceClassGuid; public int Flags; public IntPtr Reserved; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct HIDD_ATTRIBUTES { public int Size; public ushort VendorID; public ushort ProductID; public ushort VersionNumber; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct HIDP_CAPS
+    {
+        public ushort Usage, UsagePage, InputReportByteLength, OutputReportByteLength, FeatureReportByteLength;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 17)] public ushort[] Reserved;
+        public ushort NumberLinkCollectionNodes, NumberInputButtonCaps, NumberInputValueCaps, NumberInputDataIndices,
+            NumberOutputButtonCaps, NumberOutputValueCaps, NumberOutputDataIndices,
+            NumberFeatureButtonCaps, NumberFeatureValueCaps, NumberFeatureDataIndices;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct OVERLAPPED { public IntPtr Internal, InternalHigh; public int Offset, OffsetHigh; public IntPtr hEvent; }
+
+    [DllImport("hid.dll")] public static extern void HidD_GetHidGuid(out Guid g);
+    [DllImport("hid.dll")] public static extern bool HidD_GetAttributes(IntPtr h, ref HIDD_ATTRIBUTES a);
+    [DllImport("hid.dll")] public static extern bool HidD_GetPreparsedData(IntPtr h, out IntPtr p);
+    [DllImport("hid.dll")] public static extern bool HidD_FreePreparsedData(IntPtr p);
+    [DllImport("hid.dll")] public static extern int HidP_GetCaps(IntPtr p, out HIDP_CAPS c);
+
+    [DllImport("setupapi.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SetupDiGetClassDevs(ref Guid g, IntPtr e, IntPtr w, int flags);
+    [DllImport("setupapi.dll")] public static extern bool SetupDiEnumDeviceInterfaces(IntPtr s, IntPtr d, ref Guid g, int i, ref SP_DEVICE_INTERFACE_DATA data);
+    [DllImport("setupapi.dll", CharSet = CharSet.Unicode)] public static extern bool SetupDiGetDeviceInterfaceDetail(IntPtr s, ref SP_DEVICE_INTERFACE_DATA data, IntPtr detail, int size, out int req, IntPtr info);
+    [DllImport("setupapi.dll")] public static extern bool SetupDiDestroyDeviceInfoList(IntPtr s);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern IntPtr CreateFile(string n, uint acc, uint share, IntPtr sec, uint disp, uint flags, IntPtr t);
+    [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h);
+    [DllImport("kernel32.dll", SetLastError = true)] public static extern bool ReadFile(IntPtr h, IntPtr buf, int n, IntPtr read, IntPtr ov);
+    [DllImport("kernel32.dll", SetLastError = true)] public static extern bool WriteFile(IntPtr h, IntPtr buf, int n, IntPtr written, IntPtr ov);
+    [DllImport("kernel32.dll", SetLastError = true)] public static extern bool GetOverlappedResult(IntPtr h, IntPtr ov, out int n, bool wait);
+    [DllImport("kernel32.dll")] public static extern bool CancelIoEx(IntPtr h, IntPtr ov);
+    [DllImport("kernel32.dll")] public static extern IntPtr CreateEvent(IntPtr a, bool manual, bool init, string name);
+    [DllImport("kernel32.dll")] public static extern bool ResetEvent(IntPtr h);
+    [DllImport("kernel32.dll")] public static extern uint WaitForSingleObject(IntPtr h, uint ms);
+    [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr h);
+
+    public static readonly IntPtr INVALID = new IntPtr(-1);
+}
+
+// Ein offener HID++-Kanal (lange Reports, 20 Byte, Report-ID 0x11).
+class HidppChannel : IDisposable
+{
+    readonly IntPtr h, ev, ov, buf;
+    const int LEN = 20;
+    public static StringBuilder Log;
+
+    public HidppChannel(string path)
+    {
+        h = Native.CreateFile(path, 0xC0000000, 3, IntPtr.Zero, 3, 0x40000000, IntPtr.Zero);
+        if (h == Native.INVALID) throw new Exception("Gerät nicht zu öffnen");
+        ev = Native.CreateEvent(IntPtr.Zero, true, false, null);
+        ov = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(Native.OVERLAPPED)));
+        buf = Marshal.AllocHGlobal(64);
+    }
+
+    void PrepOv()
+    {
+        Native.ResetEvent(ev);
+        var o = new Native.OVERLAPPED { hEvent = ev };
+        Marshal.StructureToPtr(o, ov, false);
+    }
+
+    bool Finish(uint timeout, out int n)
+    {
+        n = 0;
+        if (Native.WaitForSingleObject(ev, timeout) != 0)
+        {
+            Native.CancelIoEx(h, ov);
+            Native.GetOverlappedResult(h, ov, out n, true);
+            return false;
+        }
+        return Native.GetOverlappedResult(h, ov, out n, false);
+    }
+
+    void Write(byte[] data)
+    {
+        Marshal.Copy(data, 0, buf, LEN);
+        PrepOv();
+        int n;
+        if (!Native.WriteFile(h, buf, LEN, IntPtr.Zero, ov) && Marshal.GetLastWin32Error() != 997) throw new Exception("Schreiben fehlgeschlagen");
+        if (!Finish(1000, out n)) throw new Exception("Schreiben: Zeitüberschreitung");
+    }
+
+    byte[] Read(int timeoutMs)
+    {
+        PrepOv();
+        int n;
+        if (!Native.ReadFile(h, buf, LEN, IntPtr.Zero, ov) && Marshal.GetLastWin32Error() != 997) return null;
+        if (!Finish((uint)Math.Max(1, timeoutMs), out n) || n < LEN) return null;
+        var r = new byte[LEN];
+        Marshal.Copy(buf, r, 0, LEN);
+        return r;
+    }
+
+    // Sendet eine HID++-2.0-Anfrage und liefert die 16 Parameter-Bytes der Antwort (oder null).
+    static int swCounter;
+
+    // Jede Anfrage bekommt eine eigene Kennung (1..15). So werden verspätete Antworten
+    // auf frühere Anfragen erkannt und verworfen.
+    public byte[] Request(byte dev, byte feat, byte func, byte[] args, int timeoutMs = 1500)
+    {
+        byte SW = (byte)(swCounter++ % 15 + 1);
+        var req = new byte[LEN];
+        req[0] = 0x11; req[1] = dev; req[2] = feat; req[3] = (byte)((func << 4) | SW);
+        if (args != null) Array.Copy(args, 0, req, 4, Math.Min(args.Length, 16));
+        Write(req);
+        if (Log != null) Log.AppendLine("-> " + BitConverter.ToString(req, 0, 8));
+        var end = Environment.TickCount + timeoutMs;
+        while (true)
+        {
+            int left = end - Environment.TickCount;
+            if (left <= 0) return null;
+            var r = Read(left);
+            if (r == null) { if (Log != null) Log.AppendLine("   (keine Antwort)"); return null; }
+            if (Log != null) Log.AppendLine("<- " + BitConverter.ToString(r, 0, 10));
+            if (r[0] != 0x11 || r[1] != dev) continue;
+            if (r[2] == 0xFF && r[3] == feat && r[4] == req[3]) return null; // HID++-Fehler
+            if (r[2] == feat && r[3] == req[3])
+            {
+                var p = new byte[16];
+                Array.Copy(r, 4, p, 0, 16);
+                return p;
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        Native.CloseHandle(h); Native.CloseHandle(ev);
+        Marshal.FreeHGlobal(ov); Marshal.FreeHGlobal(buf);
+    }
+}
+
+class BatteryInfo
+{
+    public string Name;
+    public int Percent;     // -1 = unbekannt
+    public bool Charging;
+    public bool Full;
+}
+
+static class Logi
+{
+    class Candidate { public string Path; public bool Bluetooth; }
+
+    static List<Candidate> FindChannels()
+    {
+        var list = new List<Candidate>();
+        Guid g; Native.HidD_GetHidGuid(out g);
+        IntPtr set = Native.SetupDiGetClassDevs(ref g, IntPtr.Zero, IntPtr.Zero, 0x12);
+        if (set == Native.INVALID) return list;
+        try
+        {
+            for (int i = 0; ; i++)
+            {
+                var d = new Native.SP_DEVICE_INTERFACE_DATA();
+                d.cbSize = Marshal.SizeOf(d);
+                if (!Native.SetupDiEnumDeviceInterfaces(set, IntPtr.Zero, ref g, i, ref d)) break;
+                int req;
+                Native.SetupDiGetDeviceInterfaceDetail(set, ref d, IntPtr.Zero, 0, out req, IntPtr.Zero);
+                IntPtr det = Marshal.AllocHGlobal(req);
+                try
+                {
+                    Marshal.WriteInt32(det, IntPtr.Size == 8 ? 8 : 6);
+                    if (!Native.SetupDiGetDeviceInterfaceDetail(set, ref d, det, req, out req, IntPtr.Zero)) continue;
+                    string path = Marshal.PtrToStringUni(det + 4);
+                    if (path.IndexOf("046d", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                    IntPtr h = Native.CreateFile(path, 0, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+                    if (h == Native.INVALID) continue;
+                    try
+                    {
+                        var a = new Native.HIDD_ATTRIBUTES(); a.Size = Marshal.SizeOf(a);
+                        if (!Native.HidD_GetAttributes(h, ref a) || a.VendorID != 0x046D) continue;
+                        IntPtr pp;
+                        if (!Native.HidD_GetPreparsedData(h, out pp)) continue;
+                        Native.HIDP_CAPS c;
+                        Native.HidP_GetCaps(pp, out c);
+                        Native.HidD_FreePreparsedData(pp);
+                        // Empfänger (Bolt/Unifying): 0xFF00/0x0002, Bluetooth direkt: 0xFF43/0x0202
+                        if (c.UsagePage == 0xFF00 && c.Usage == 0x0002) list.Add(new Candidate { Path = path });
+                        else if (c.UsagePage == 0xFF43 && c.Usage == 0x0202) list.Add(new Candidate { Path = path, Bluetooth = true });
+                    }
+                    finally { Native.CloseHandle(h); }
+                }
+                finally { Marshal.FreeHGlobal(det); }
+            }
+        }
+        finally { Native.SetupDiDestroyDeviceInfoList(set); }
+        return list;
+    }
+
+    // Merkt sich die Feature-Nummern pro Gerät. Sie ändern sich nie.
+    static readonly Dictionary<string, byte> featureCache = new Dictionary<string, byte>();
+    static string currentKey;
+
+    // Liefert die Feature-Nummer, 0 wenn das Gerät das Feature nicht hat.
+    // Wirft TimeoutException, wenn das Gerät nicht antwortet.
+    static byte FeatureIndex(HidppChannel ch, byte dev, ushort feature)
+    {
+        string key = currentKey + "#" + feature;
+        byte fi;
+        if (featureCache.TryGetValue(key, out fi)) return fi;
+        var r = ch.Request(dev, 0x00, 0, new byte[] { (byte)(feature >> 8), (byte)feature });
+        if (r == null) r = ch.Request(dev, 0x00, 0, new byte[] { (byte)(feature >> 8), (byte)feature });
+        if (r == null) throw new TimeoutException();
+        featureCache[key] = r[0];
+        return r[0];
+    }
+
+    static string DeviceName(HidppChannel ch, byte dev)
+    {
+        byte fi = FeatureIndex(ch, dev, 0x0005);
+        if (fi == 0) return null;
+        var r = ch.Request(dev, fi, 0, null);
+        if (r == null) return null;
+        int len = r[0];
+        var sb = new StringBuilder();
+        while (sb.Length < len)
+        {
+            var p = ch.Request(dev, fi, 1, new byte[] { (byte)sb.Length });
+            if (p == null) break;
+            for (int i = 0; i < 16 && sb.Length < len; i++) if (p[i] != 0) sb.Append((char)p[i]); else { len = sb.Length; break; }
+        }
+        return sb.Length > 0 ? sb.ToString() : null;
+    }
+
+    static BatteryInfo ReadBattery(HidppChannel ch, byte dev)
+    {
+        // Feature 0x1004 "Unified Battery" (MX Master 3/3S u. a.)
+        byte fi = FeatureIndex(ch, dev, 0x1004);
+        if (fi != 0)
+        {
+            var r = ch.Request(dev, fi, 1, null);
+            if (r != null)
+            {
+                int pct = r[0];
+                if (pct == 0) // Gerät meldet nur Stufen
+                    pct = (r[1] & 8) != 0 ? 100 : (r[1] & 4) != 0 ? 60 : (r[1] & 2) != 0 ? 20 : (r[1] & 1) != 0 ? 5 : -1;
+                return new BatteryInfo { Percent = pct, Charging = r[2] == 1 || r[2] == 2, Full = r[2] == 3 };
+            }
+            return null; // Gerät hat 0x1004, hat aber nicht geantwortet: nichts raten
+        }
+        // Feature 0x1000 "Battery Status" (ältere Geräte)
+        fi = FeatureIndex(ch, dev, 0x1000);
+        if (fi != 0)
+        {
+            var r = ch.Request(dev, fi, 0, null);
+            if (r != null)
+                return new BatteryInfo { Percent = r[0] == 0 ? -1 : r[0], Charging = r[2] >= 1 && r[2] <= 2, Full = r[2] == 3 };
+        }
+        return null;
+    }
+
+    static string cachedPath; static byte cachedDev;
+
+    public static BatteryInfo Query()
+    {
+        if (cachedPath != null)
+        {
+            var b = TryDevice(cachedPath, cachedDev);
+            if (b != null) return b;
+        }
+        foreach (var c in FindChannels())
+        {
+            var devs = c.Bluetooth ? new byte[] { 0xFF } : new byte[] { 1, 2, 3, 4, 5, 6 };
+            foreach (var dev in devs)
+            {
+                var b = TryDevice(c.Path, dev);
+                if (b != null) { cachedPath = c.Path; cachedDev = dev; return b; }
+            }
+        }
+        return null;
+    }
+
+    static readonly Dictionary<string, string> names = new Dictionary<string, string>();
+
+    static BatteryInfo TryDevice(string path, byte dev)
+    {
+        try
+        {
+            using (var ch = new HidppChannel(path))
+            {
+                currentKey = path + "#" + dev;
+                var b = ReadBattery(ch, dev);
+                if (b == null) return null;
+                string key = path + "#" + dev, n;
+                if (!names.TryGetValue(key, out n))
+                {
+                    try { n = DeviceName(ch, dev); } catch (TimeoutException) { n = null; }
+                    if (n != null) names[key] = n; else n = "Logitech-Maus";
+                }
+                b.Name = n;
+                return b;
+            }
+        }
+        catch { return null; }
+    }
+}
+
+class TrayApp : ApplicationContext
+{
+    const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run", RunName = "MxAkku";
+    readonly NotifyIcon tray = new NotifyIcon();
+    readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
+    readonly ToolStripMenuItem autostart;
+    readonly SynchronizationContext ui;
+    IntPtr iconHandle = IntPtr.Zero;
+    int busy;
+    bool warned;
+
+    public TrayApp()
+    {
+        ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
+        var menu = new ContextMenuStrip();
+        menu.Items.Add("Jetzt aktualisieren", null, (s, e) => Refresh());
+        autostart = new ToolStripMenuItem("Mit Windows starten", null, (s, e) => ToggleAutostart()) { Checked = IsAutostart() };
+        menu.Items.Add(autostart);
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("Beenden", null, (s, e) => ExitThread());
+        tray.ContextMenuStrip = menu;
+        tray.DoubleClick += (s, e) => Refresh();
+        SetIcon(-1, false, "MX Akku: wird gelesen …");
+        tray.Visible = true;
+
+        timer.Interval = 5 * 60 * 1000;
+        timer.Tick += (s, e) => Refresh();
+        timer.Start();
+        Refresh();
+    }
+
+    void Refresh()
+    {
+        if (Interlocked.Exchange(ref busy, 1) == 1) return;
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            BatteryInfo b = null;
+            try { b = Logi.Query(); } catch { }
+            ui.Post(__ => { Show(b); busy = 0; }, null);
+        });
+    }
+
+    void Show(BatteryInfo b)
+    {
+        if (b == null || b.Percent < 0)
+        {
+            SetIcon(-1, false, "MX Akku: Maus nicht erreichbar (schläft oder aus?)");
+            timer.Interval = 60 * 1000; // bald noch einmal versuchen
+            return;
+        }
+        timer.Interval = (b.Charging ? 1 : 5) * 60 * 1000; // beim Laden jede Minute
+        int p = b.Percent;
+        string state = b.Charging ? " (lädt)" : b.Full ? " (voll)" : "";
+        SetIcon(p, b.Charging, b.Name + ": " + p + " %" + state + "\nStand: " + DateTime.Now.ToString("HH:mm"));
+
+        if (p <= 15 && !b.Charging && !warned)
+        {
+            tray.ShowBalloonTip(5000, "Maus-Akku fast leer", b.Name + ": noch " + p + " %. Bitte bald laden.", ToolTipIcon.Warning);
+            warned = true;
+        }
+        if (p > 20 || b.Charging) warned = false;
+    }
+
+    int lastPercent = -1; bool lastCharging;
+
+    void SetIcon(int percent, bool charging, string tip)
+    {
+        lastPercent = percent; lastCharging = charging;
+        int size = SystemInformation.SmallIconSize.Width;
+        using (var bmp = IconPainter.Draw(size, percent, charging, IconPainter.LightTaskbar()))
+        {
+            IntPtr hNew = bmp.GetHicon();
+            var old = tray.Icon;
+            tray.Icon = Icon.FromHandle(hNew);
+            if (old != null) old.Dispose();
+            if (iconHandle != IntPtr.Zero) Native.DestroyIcon(iconHandle);
+            iconHandle = hNew;
+        }
+        tray.Text = tip.Length > 63 ? tip.Substring(0, 63) : tip;
+    }
+
+    static bool IsAutostart()
+    {
+        using (var k = Registry.CurrentUser.OpenSubKey(RunKey)) return k != null && k.GetValue(RunName) != null;
+    }
+
+    void ToggleAutostart()
+    {
+        using (var k = Registry.CurrentUser.CreateSubKey(RunKey))
+        {
+            if (IsAutostart()) k.DeleteValue(RunName, false);
+            else k.SetValue(RunName, "\"" + Application.ExecutablePath + "\"");
+        }
+        autostart.Checked = IsAutostart();
+    }
+
+    protected override void ExitThreadCore()
+    {
+        timer.Stop();
+        tray.Visible = false;
+        tray.Dispose();
+        if (iconHandle != IntPtr.Zero) Native.DestroyIcon(iconHandle);
+        base.ExitThreadCore();
+    }
+}
+
+// Zeichnet das Tray-Symbol: Zahl oben, Batterie mit 5 Balken unten (Variante B).
+static class IconPainter
+{
+    public static bool LightTaskbar()
+    {
+        try
+        {
+            using (var k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"))
+            {
+                object v = k == null ? null : k.GetValue("SystemUsesLightTheme");
+                return v is int && (int)v == 1;
+            }
+        }
+        catch { return false; }
+    }
+
+    static Color LevelColor(int p, bool charging)
+    {
+        if (p < 0) return Color.FromArgb(140, 140, 140);
+        if (charging) return Color.FromArgb(58, 155, 255);
+        if (p >= 60) return Color.FromArgb(126, 200, 60);
+        if (p >= 40) return Color.FromArgb(240, 190, 20);
+        if (p >= 20) return Color.FromArgb(242, 138, 30);
+        return Color.FromArgb(229, 53, 43);
+    }
+
+    public static Bitmap Draw(int size, int percent, bool charging, bool light)
+    {
+        var bmp = new Bitmap(size, size, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        float k = size / 32f;
+        Color c = LevelColor(percent, charging);
+        Color empty = light ? Color.FromArgb(200, 200, 200) : Color.FromArgb(70, 70, 70);
+        Color textCol = light ? Color.FromArgb(20, 20, 20) : Color.White;
+
+        using (var g = Graphics.FromImage(bmp))
+        {
+            g.Clear(Color.Transparent);
+            g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;
+
+            // Batterie (unten)
+            int stroke = Math.Max(1, (int)Math.Round(2 * k));
+            int by = (int)Math.Round(18 * k), bh = size - by;
+            if (bh < 6) { by = size - 6; bh = 6; }
+            int pad = stroke + (size >= 24 ? (int)Math.Round(k) : 0);
+            int gap = Math.Max(1, (int)Math.Round(k));
+            int nubW = Math.Max(2, (int)Math.Round(3 * k));
+            int iwMax = size - nubW - 2 * pad;
+            // Balken müssen ganze Pixel breit sein: 5 Balken, bei sehr kleinen Symbolen 4
+            int n = (iwMax - 4 * gap) / 5 >= 2 ? 5 : 4;
+            int w = (iwMax - (n - 1) * gap) / n;
+            int iw = n * w + (n - 1) * gap, bw = iw + 2 * pad;
+            int bx = (size - bw - nubW) / 2;
+            using (var br = new SolidBrush(c))
+            {
+                g.FillRectangle(br, bx, by, bw, stroke);
+                g.FillRectangle(br, bx, by + bh - stroke, bw, stroke);
+                g.FillRectangle(br, bx, by, stroke, bh);
+                g.FillRectangle(br, bx + bw - stroke, by, stroke, bh);
+                int nubH = Math.Max(2, (int)Math.Round(bh * 0.45f));
+                g.FillRectangle(br, bx + bw, by + (bh - nubH) / 2, nubW, nubH);
+            }
+            int ix = bx + pad, iy = by + pad, ih = bh - 2 * pad;
+            int full = percent < 0 ? 0 : Math.Max(1, Math.Min(n, (int)Math.Ceiling(percent * n / 100.0)));
+            for (int i = 0; i < n; i++)
+                using (var br = new SolidBrush(i < full ? c : empty))
+                    g.FillRectangle(br, ix + i * (w + gap), iy, w, Math.Max(1, ih));
+
+            // Zahl (oben), exakt in den freien Bereich eingepasst
+            string t = percent < 0 ? "?" : percent.ToString();
+            float areaH = by - Math.Max(1, (int)Math.Round(1.5f * k));
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+            using (var ff = new FontFamily("Segoe UI"))
+            using (var path = new System.Drawing.Drawing2D.GraphicsPath())
+            {
+                path.AddString(t, ff, (int)FontStyle.Bold, 100f, PointF.Empty, StringFormat.GenericTypographic);
+                RectangleF r = path.GetBounds();
+                float scale = Math.Min(areaH / r.Height, size / r.Width);
+                using (var m = new System.Drawing.Drawing2D.Matrix())
+                {
+                    m.Translate((size - r.Width * scale) / 2f, (areaH - r.Height * scale) / 2f);
+                    m.Scale(scale, scale);
+                    m.Translate(-r.X, -r.Y);
+                    path.Transform(m);
+                }
+                using (var br = new SolidBrush(textCol)) g.FillPath(br, path);
+            }
+
+            // Blitz beim Laden, mitten auf der Batterie
+            if (charging && percent >= 0)
+            {
+                float h = bh * 1.1f, w2 = h * 0.62f, cx = bx + bw / 2f, cy = by + bh / 2f - bh * 0.06f;
+                var pts = new PointF[] {
+                    new PointF(cx + w2 * 0.15f, cy - h / 2), new PointF(cx - w2 * 0.5f, cy + h * 0.08f),
+                    new PointF(cx - w2 * 0.02f, cy + h * 0.08f), new PointF(cx - w2 * 0.15f, cy + h / 2),
+                    new PointF(cx + w2 * 0.5f, cy - h * 0.08f), new PointF(cx + w2 * 0.02f, cy - h * 0.08f) };
+                Color outline = light ? Color.FromArgb(238, 238, 238) : Color.FromArgb(32, 32, 32);
+                using (var pen = new Pen(outline, Math.Max(2f, 2.5f * k)) { LineJoin = System.Drawing.Drawing2D.LineJoin.Round })
+                    g.DrawPolygon(pen, pts);
+                using (var br = new SolidBrush(textCol)) g.FillPolygon(br, pts);
+            }
+        }
+        return bmp;
+    }
+}
+
+static class Program
+{
+    [STAThread]
+    static void Main(string[] args)
+    {
+        if (args.Length > 0 && args[0] == "--preview")
+        {
+            // Vorschaubild aller Stände in 16/24/32 px, 4-fach vergrößert, dunkle und helle Taskleiste
+            int[] ps = { 100, 75, 50, 25, 5, 60, -1 };
+            int[] sizes = { 16, 24, 32 };
+            const int Z = 4, cell = 32 * Z + 12;
+            using (var sheet = new Bitmap(ps.Length * cell, 2 * sizes.Length * cell))
+            using (var g = Graphics.FromImage(sheet))
+            {
+                g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor;
+                g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;
+                for (int li = 0; li < 2; li++)
+                    for (int si = 0; si < sizes.Length; si++)
+                        for (int pi = 0; pi < ps.Length; pi++)
+                        {
+                            int x = pi * cell, y = (li * sizes.Length + si) * cell;
+                            using (var bg = new SolidBrush(li == 0 ? Color.FromArgb(32, 32, 32) : Color.FromArgb(238, 238, 238)))
+                                g.FillRectangle(bg, x, y, cell, cell);
+                            using (var b = IconPainter.Draw(sizes[si], ps[pi], pi == 5, li == 1))
+                                g.DrawImage(b, x + 6, y + 6, sizes[si] * Z, sizes[si] * Z);
+                        }
+                sheet.Save(System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "vorschau.png"));
+            }
+            return;
+        }
+        if (args.Length > 0 && (args[0] == "--test" || args[0] == "--debug"))
+        {
+            if (args[0] == "--debug") HidppChannel.Log = new StringBuilder();
+            var b = Logi.Query();
+            if (HidppChannel.Log != null)
+                System.IO.File.WriteAllText(System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "debug.txt"), HidppChannel.Log.ToString());
+            string msg = b == null ? "Keine Maus gefunden." : b.Name + ": " + b.Percent + " %, lädt=" + b.Charging + ", voll=" + b.Full;
+            System.IO.File.WriteAllText(System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "test.txt"), msg);
+            return;
+        }
+        bool created;
+        using (new Mutex(true, "MxAkku_SingleInstance", out created))
+        {
+            if (!created) return;
+            Application.EnableVisualStyles();
+            Application.Run(new TrayApp());
+        }
+    }
+}

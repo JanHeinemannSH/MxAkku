@@ -1,0 +1,7 @@
+# Programm wird als Release hochgeladen, nicht ins Repository
+*.exe
+*.pdb
+
+# Ausgaben von --test und --debug (debug.txt enthält Geräte-Kennungen)
+test.txt
+debug.txt
