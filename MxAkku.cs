@@ -15,8 +15,8 @@ using Microsoft.Win32;
 [assembly: System.Reflection.AssemblyDescription("Logitech mouse battery level in the Windows system tray")]
 [assembly: System.Reflection.AssemblyProduct("MxAkku")]
 [assembly: System.Reflection.AssemblyCopyright("Copyright (c) 2026 Jan Heinemann, MIT License")]
-[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.1.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.2.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.2.0.0")]
 
 // UI text: German on a German Windows, English everywhere else.
 static class L
@@ -158,6 +158,41 @@ class HidppChannel : IDisposable
         }
     }
 
+    // Asks several receiver slots at once whether a device is there and returns the slots
+    // that answered. Sending all requests first and then waiting once keeps the search short:
+    // empty slots never answer on Windows (the receiver's error reply arrives on another HID
+    // collection), and a sleepy device can take well over half a second to reply.
+    public List<byte> Ping(byte[] devs, int timeoutMs)
+    {
+        var expect = new Dictionary<byte, byte>();
+        foreach (var dev in devs)
+        {
+            byte sw = (byte)(swCounter++ % 15 + 1);
+            var req = new byte[LEN];
+            req[0] = 0x11; req[1] = dev; req[2] = 0x00; req[3] = sw;   // root feature, getFeature(0x1004)
+            req[4] = 0x10; req[5] = 0x04;
+            try { Write(req); } catch { continue; }
+            if (Log != null) Log.AppendLine("-> " + BitConverter.ToString(req, 0, 8) + " (ping)");
+            expect[dev] = sw;
+        }
+        var alive = new List<byte>();
+        var end = Environment.TickCount + timeoutMs;
+        while (expect.Count > 0)
+        {
+            int left = end - Environment.TickCount;
+            if (left <= 0) break;
+            var r = Read(left);
+            if (r == null) break;
+            if (Log != null) Log.AppendLine("<- " + BitConverter.ToString(r, 0, 10));
+            byte sw;
+            if (r[0] != 0x11 || !expect.TryGetValue(r[1], out sw)) continue;
+            bool reply = r[2] == 0x00 && r[3] == sw;                     // normal answer
+            bool error = r[2] == 0xFF && r[3] == 0x00 && r[4] == sw;     // HID++ error: device is there too
+            if (reply || error) { alive.Add(r[1]); expect.Remove(r[1]); }
+        }
+        return alive;
+    }
+
     public void Dispose()
     {
         Native.CloseHandle(h); Native.CloseHandle(ev);
@@ -167,6 +202,7 @@ class HidppChannel : IDisposable
 
 class BatteryInfo
 {
+    public string Key;      // HID path + device index, identifies the connection
     public string Name;
     public int Percent;     // -1 = unknown
     public bool Charging;
@@ -234,8 +270,9 @@ static class Logi
         string key = currentKey + "#" + feature;
         byte fi;
         if (featureCache.TryGetValue(key, out fi)) return fi;
-        var r = ch.Request(dev, 0x00, 0, new byte[] { (byte)(feature >> 8), (byte)feature });
-        if (r == null) r = ch.Request(dev, 0x00, 0, new byte[] { (byte)(feature >> 8), (byte)feature });
+        var args = new byte[] { (byte)(feature >> 8), (byte)feature };
+        var r = ch.Request(dev, 0x00, 0, args);
+        if (r == null) r = ch.Request(dev, 0x00, 0, args);
         if (r == null) throw new TimeoutException();
         featureCache[key] = r[0];
         return r[0];
@@ -285,45 +322,58 @@ static class Logi
         return null;
     }
 
-    static string cachedPath; static byte cachedDev;
-
-    public static BatteryInfo Query()
+    // Reads every reachable Logitech device with a battery.
+    // Devices that are asleep or switched off do not appear in the list.
+    public static List<BatteryInfo> QueryAll()
     {
-        if (cachedPath != null)
-        {
-            var b = TryDevice(cachedPath, cachedDev);
-            if (b != null) return b;
-        }
+        var list = new List<BatteryInfo>();
         foreach (var c in FindChannels())
         {
-            var devs = c.Bluetooth ? new byte[] { 0xFF } : new byte[] { 1, 2, 3, 4, 5, 6 };
+            IEnumerable<byte> devs;
+            if (c.Bluetooth) devs = new byte[] { 0xFF };
+            else
+            {
+                // Receiver: first find out which of the 6 slots have a device that answers
+                try { using (var ch = new HidppChannel(c.Path)) devs = ch.Ping(new byte[] { 1, 2, 3, 4, 5, 6 }, 2000); }
+                catch { continue; }
+            }
             foreach (var dev in devs)
             {
                 var b = TryDevice(c.Path, dev);
-                if (b != null) { cachedPath = c.Path; cachedDev = dev; return b; }
+                if (b != null) list.Add(b);
             }
         }
-        return null;
+        // Two devices with the same name: number them so the menu can tell them apart
+        var seen = new Dictionary<string, int>();
+        foreach (var b in list)
+        {
+            int n;
+            seen[b.Name] = n = (seen.TryGetValue(b.Name, out n) ? n : 0) + 1;
+            if (n > 1) b.Name += " (" + n + ")";
+        }
+        return list;
     }
 
     static readonly Dictionary<string, string> names = new Dictionary<string, string>();
 
     static BatteryInfo TryDevice(string path, byte dev)
     {
+        string key = path + "#" + dev;
         try
         {
             using (var ch = new HidppChannel(path))
             {
-                currentKey = path + "#" + dev;
+                currentKey = key;
                 var b = ReadBattery(ch, dev);
                 if (b == null) return null;
-                string key = path + "#" + dev, n;
+                string n;
                 if (!names.TryGetValue(key, out n))
                 {
                     try { n = DeviceName(ch, dev); } catch (TimeoutException) { n = null; }
-                    if (n != null) names[key] = n; else n = L.T("Logitech mouse", "Logitech-Maus");
+                    if (n != null) names[key] = n; else n = L.T("Logitech device", "Logitech-Gerät");
                 }
                 b.Name = n;
+                b.Key = key;
                 return b;
             }
         }
@@ -336,17 +386,23 @@ class TrayApp : ApplicationContext
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run", RunName = "MxAkku";
     readonly NotifyIcon tray = new NotifyIcon();
     readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
-    readonly ToolStripMenuItem autostart;
+    const string SettingsKey = @"Software\MxAkku", DeviceValue = "Device";
+    readonly ToolStripMenuItem autostart, deviceMenu;
     readonly SynchronizationContext ui;
     IntPtr iconHandle = IntPtr.Zero;
     int busy;
     bool warned;
+    string selected = LoadSelection();   // device name chosen in the menu, null = first found
+    List<BatteryInfo> devices = new List<BatteryInfo>();
 
     public TrayApp()
     {
         ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
         var menu = new ContextMenuStrip();
         menu.Items.Add(L.T("Refresh now", "Jetzt aktualisieren"), null, (s, e) => Refresh());
+        deviceMenu = new ToolStripMenuItem(L.T("Device", "Gerät"));
+        menu.Items.Add(deviceMenu);
+        BuildDeviceMenu();
         autostart = new ToolStripMenuItem(L.T("Start with Windows", "Mit Windows starten"), null, (s, e) => ToggleAutostart()) { Checked = IsAutostart() };
         menu.Items.Add(autostart);
         menu.Items.Add(new ToolStripSeparator());
@@ -367,17 +423,82 @@ class TrayApp : ApplicationContext
         if (Interlocked.Exchange(ref busy, 1) == 1) return;
         ThreadPool.QueueUserWorkItem(_ =>
         {
-            BatteryInfo b = null;
-            try { b = Logi.Query(); } catch { }
-            ui.Post(__ => { Show(b); busy = 0; }, null);
+            List<BatteryInfo> found = null;
+            try { found = Logi.QueryAll(); } catch { }
+            ui.Post(__ =>
+            {
+                devices = found ?? new List<BatteryInfo>();
+                BuildDeviceMenu();
+                Show(Pick());
+                busy = 0;
+            }, null);
         });
+    }
+
+    // The device to show: the one chosen in the menu, otherwise the first one found.
+    BatteryInfo Pick()
+    {
+        if (selected == null) return devices.Count > 0 ? devices[0] : null;
+        return devices.Find(d => d.Name == selected);
+    }
+
+    void BuildDeviceMenu()
+    {
+        var items = deviceMenu.DropDownItems;
+        items.Clear();
+        var auto = new ToolStripMenuItem(L.T("Automatic (first found)", "Automatisch (erstes gefundenes)"), null, (s, e) => Select(null));
+        auto.Checked = selected == null;
+        items.Add(auto);
+        items.Add(new ToolStripSeparator());
+        foreach (var d in devices)
+        {
+            string name = d.Name;
+            string pct = d.Percent < 0 ? "?" : d.Percent + " %";
+            var item = new ToolStripMenuItem(name + " (" + pct + ")", null, (s, e) => Select(name));
+            item.Checked = name == selected;
+            items.Add(item);
+        }
+        // The chosen device is asleep or off: keep it in the list so the choice stays visible
+        if (selected != null && devices.Find(d => d.Name == selected) == null)
+            items.Add(new ToolStripMenuItem(selected + L.T(" (not reachable)", " (nicht erreichbar)"), null, (s, e) => Select(selected)) { Checked = true });
+        if (devices.Count == 0 && selected == null)
+            items.Add(new ToolStripMenuItem(L.T("No device found", "Kein Gerät gefunden")) { Enabled = false });
+    }
+
+    void Select(string name)
+    {
+        if (name != selected) warned = false;
+        selected = name;
+        SaveSelection(name);
+        BuildDeviceMenu();
+        Show(Pick());
+        Refresh();
+    }
+
+    static string LoadSelection()
+    {
+        try { using (var k = Registry.CurrentUser.OpenSubKey(SettingsKey)) return k == null ? null : k.GetValue(DeviceValue) as string; }
+        catch { return null; }
+    }
+
+    static void SaveSelection(string name)
+    {
+        try
+        {
+            using (var k = Registry.CurrentUser.CreateSubKey(SettingsKey))
+                if (name == null) k.DeleteValue(DeviceValue, false); else k.SetValue(DeviceValue, name);
+        }
+        catch { }
     }
 
     void Show(BatteryInfo b)
     {
         if (b == null || b.Percent < 0)
         {
-            SetIcon(-1, false, L.T("MX battery: mouse not reachable (asleep or off?)", "MX Akku: Maus nicht erreichbar (schläft oder aus?)"));
+            string who = b != null ? b.Name : selected;
+            SetIcon(-1, false, who != null
+                ? who + L.T(": not reachable (asleep or off?)", ": nicht erreichbar (schläft oder aus?)")
+                : L.T("MX battery: no device found (asleep or off?)", "MX Akku: kein Gerät gefunden (schläft oder aus?)"));
             timer.Interval = 60 * 1000; // try again soon
             return;
         }
@@ -388,7 +509,7 @@ class TrayApp : ApplicationContext
 
         if (p <= 15 && !b.Charging && !warned)
         {
-            tray.ShowBalloonTip(5000, L.T("Mouse battery low", "Maus-Akku fast leer"),
+            tray.ShowBalloonTip(5000, L.T("Battery low", "Akku fast leer"),
                 b.Name + L.T(": " + p + " % left. Please charge soon.", ": noch " + p + " %. Bitte bald laden."), ToolTipIcon.Warning);
             warned = true;
         }
@@ -577,11 +698,16 @@ static class Program
         if (args.Length > 0 && (args[0] == "--test" || args[0] == "--debug"))
         {
             if (args[0] == "--debug") HidppChannel.Log = new StringBuilder();
-            var b = Logi.Query();
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            var all = Logi.QueryAll();
             if (HidppChannel.Log != null)
                 System.IO.File.WriteAllText(System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "debug.txt"), HidppChannel.Log.ToString());
-            string msg = b == null ? "No mouse found." : b.Name + ": " + b.Percent + " %, charging=" + b.Charging + ", full=" + b.Full;
-            System.IO.File.WriteAllText(System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "test.txt"), msg);
+            var msg = new StringBuilder();
+            if (all.Count == 0) msg.AppendLine("No device found.");
+            foreach (var b in all)
+                msg.AppendLine(b.Name + ": " + b.Percent + " %, charging=" + b.Charging + ", full=" + b.Full);
+            msg.AppendLine("Scan took " + watch.ElapsedMilliseconds + " ms.");
+            System.IO.File.WriteAllText(System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "test.txt"), msg.ToString());
             return;
         }
         bool created;

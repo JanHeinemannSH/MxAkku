@@ -130,7 +130,7 @@ static class DemoGen
                     using (var warn = new SolidBrush(Color.FromArgb(252, 225, 0)))
                         g.DrawString("", iconFont, warn, new RectangleF(r.X + 12, r.Y + 14, 40, 40), center);
                     using (var tb = new Font("Segoe UI Semibold", 19f, GraphicsUnit.Pixel))
-                        g.DrawString("Mouse battery low", tb, white, r.X + 60, r.Y + 16);
+                        g.DrawString("Battery low", tb, white, r.X + 60, r.Y + 16);
                     using (var tf = new Font("Segoe UI", 17f, GraphicsUnit.Pixel))
                     using (var grey = new SolidBrush(Color.FromArgb(200, 200, 200)))
                         g.DrawString("MX Master 3S: " + pct + " % left. Please charge soon.", tf, grey, r.X + 60, r.Y + 50);

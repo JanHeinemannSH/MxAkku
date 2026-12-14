@@ -33,6 +33,7 @@ no internet.
 - **Sharp at any scaling**: drawn pixel-exact for 16, 24 and 32 px.
 - **Smart polling**: every 5 minutes, every minute while charging.
 - **Start with Windows**: one click in the tray menu.
+- **Several devices**: pick mouse or keyboard in the **Device** menu.
 - **Tiny and private**: a single exe, no network access, no telemetry, no admin rights.
 - **English and German UI**: follows your Windows display language.
 
@@ -71,7 +72,14 @@ Requires Windows 10 or 11 (uses the .NET Framework 4.x that ships with Windows).
 |---|---|
 | Hover the icon | Device name, battery level, charging state, time of last update |
 | Double-click | Refresh now |
-| Right-click | Menu: **Refresh now**, **Start with Windows**, **Exit** |
+| Right-click | Menu: **Refresh now**, **Device**, **Start with Windows**, **Exit** |
+
+### Several Logitech devices?
+
+Open **Device** in the tray menu. It lists every Logitech device that answered, with its
+battery level, for example `MX Master 3S (55 %)` and `MX Keys (80 %)`. Pick the one the icon
+should show. The default, **Automatic (first found)**, shows the first device found.
+If the chosen device is asleep, the icon shows `?` until it wakes up.
 
 A grey `?` means the mouse did not answer. It is probably asleep or switched off.
 Move the mouse and the icon updates within a minute.
@@ -80,7 +88,7 @@ Move the mouse and the icon updates within a minute.
 
 | Option | What it does |
 |---|---|
-| `--test` | Reads the battery once and writes the result to `test.txt` |
+| `--test` | Reads all devices once and writes the result to `test.txt` |
 | `--debug` | Like `--test`, plus the raw HID++ traffic in `debug.txt` |
 | `--preview` | Renders all icon states into `preview.png` |
 
@@ -124,8 +132,9 @@ powershell -ExecutionPolicy Bypass -File tools\make-demo.ps1
   `MxAkku.exe --debug` and attach `debug.txt` to an issue.
 - **Icon not visible**: open *Settings → Personalization → Taskbar → Other system tray icons*
   and switch MxAkku on.
-- **Wrong device shown**: MxAkku picks the first Logitech device that reports a battery.
-  Multiple devices are not supported yet.
+- **Wrong device shown**: right-click the icon, open **Device** and pick the right one.
+- **A device is missing in the Device menu**: it is probably asleep. Wake it up and
+  click **Refresh now**.
 
 ## Contributing
 
