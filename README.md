@@ -9,35 +9,34 @@
 [![Latest release](https://img.shields.io/github/v/release/JanHeinemannSH/MxAkku?label=download)](https://github.com/JanHeinemannSH/MxAkku/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/JanHeinemannSH/MxAkku/total)](https://github.com/JanHeinemannSH/MxAkku/releases)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6)
-![Size](https://img.shields.io/badge/size-~80%20KB-brightgreen)
+![Size](https://img.shields.io/badge/size-under%20100%20KB-brightgreen)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-<img src="docs/demo.gif" alt="MxAkku tray icon: battery level drops, low battery warning, then charging" width="760">
+<img src="docs/demo.gif" alt="MxAkku tray icon: battery level drops, low battery warning, charging, then fully charged" width="760">
 
 </div>
 
 Ever had your MX Master die in the middle of a meeting? MxAkku puts the battery level
-where you can actually see it: a tiny icon next to the clock, with the percentage and a
-colour-coded battery. One small exe (under 80 KB). No Logi Options+, no installer, no background service,
-no internet.
+where you can see it: a small icon next to the clock, with the percentage and a
+colour-coded battery. It is one exe of about 85 KB. No Logi Options+, no installer,
+no background service, no internet.
 
 > *Akku* is German for "battery".
 
 ## Features
 
 - **Percentage at a glance**: the number sits right in the tray icon.
-- **Colour-coded battery**: green, yellow, orange, red.
-- **Charging indicator**: blue battery with a lightning bolt.
-- **Low battery warning**: a Windows notification at 15 % (or 10, 20, 30 %, your choice), and a second, urgent one at 5 %.
+- **Colour-coded battery**: green, yellow, orange, red. Blue with a lightning bolt while charging.
+- **Low battery warning**: a Windows notification at 15 %. You can choose 10, 20 or 30 % instead.
+  A second, urgent warning comes at 5 %.
 - **Fully charged notice**: tells you when the cable can come off.
-- **Last known level while asleep**: the icon keeps the last value in grey instead of going blank.
-- **Light and dark taskbar**: the icon follows your Windows theme.
-- **Sharp at any scaling**: drawn pixel-exact for 16, 24 and 32 px.
-- **Smart polling**: every 5 minutes, every minute while charging.
+- **Last level while asleep**: the icon keeps the last known value in grey.
+- **Several devices**: pick mouse or keyboard in the **Device** menu. The tooltip lists all of them.
+- **Light and dark taskbar**: the icon follows your Windows theme and switches right away.
+- **Sharp at any scaling**: drawn pixel by pixel for 16, 24 and 32 px.
 - **Start with Windows**: one click in the tray menu.
-- **Several devices**: pick mouse or keyboard in the **Device** menu.
-- **Tiny and private**: a single exe, no network access, no telemetry, no admin rights.
-- **English and German UI**: follows your Windows display language.
+- **Small and private**: one exe under 100 KB, no network access, no telemetry, no admin rights.
+- **English and German**: follows your Windows display language.
 
 <p align="center"><img src="docs/preview.png" alt="All icon states at 16, 24 and 32 px on dark and light taskbars" width="600"></p>
 
@@ -53,7 +52,7 @@ Tested with the **Logitech MX Master 3S**. Other Logitech mice and keyboards tha
 HID++ 2.0 and report their battery via feature `0x1004` (Unified Battery) or `0x1000`
 (Battery Status) should work too, for example MX Master 3, MX Anywhere 3 or MX Keys.
 Tried another device? Please [open an issue](https://github.com/JanHeinemannSH/MxAkku/issues)
-and tell us if it worked.
+and tell me if it worked.
 
 ## Installation
 
@@ -66,27 +65,45 @@ and tell us if it worked.
 > "Windows protected your PC". Click **More info → Run anyway**. If you prefer,
 > [build it yourself](#build-from-source) in 10 seconds.
 
-Requires Windows 10 or 11 (uses the .NET Framework 4.x that ships with Windows).
+Requires Windows 10 or 11. MxAkku uses the .NET Framework 4.x that ships with Windows.
+
+### Uninstall
+
+1. Right-click the icon and untick **Start with Windows**.
+2. Click **Exit** and delete `MxAkku.exe`.
+3. Optional: delete the registry key `HKCU\Software\MxAkku`. It only holds your device and warning choice.
 
 ## Usage
 
 | Action | Result |
 |---|---|
-| Hover the icon | Device name, battery level, charging state, time of last update (all devices if you have several) |
+| Hover the icon | Battery level, charging state and time of the last update. With several devices, all of them. |
 | Double-click | Refresh now |
 | Right-click | Menu: **Refresh now**, **Device**, **Warn at**, **Start with Windows**, **Exit** |
+
+### What the icon shows
+
+| Icon | Meaning |
+|---|---|
+| Number with green, yellow, orange or red battery | Current battery level |
+| Blue battery with lightning bolt | Charging |
+| Grey number | The device is asleep or off. This is the last level MxAkku read. The tooltip says when. |
+| Grey `?` | No level read yet. Move the mouse, the icon updates within a minute. |
+
+MxAkku reads the battery every 5 minutes. While charging, and while the device does not
+answer, it reads every minute. After standby it reads again a few seconds after wake-up.
 
 ### Several Logitech devices?
 
 Open **Device** in the tray menu. It lists every Logitech device that answered, with its
 battery level, for example `MX Master 3S (55 %)` and `MX Keys (80 %)`. Pick the one the icon
 should show. The default, **Automatic (first found)**, shows the first device found.
-If the chosen device is asleep, the icon shows `?` until it wakes up.
+If the chosen device is asleep, the icon stays on that device and turns grey.
 
-A grey icon means the mouse did not answer. It is probably asleep or switched off. The grey
-number is the last level MxAkku saw (the tooltip says when), and a grey `?` means it has not
-seen one yet. Move the mouse and the icon updates within a minute. After standby MxAkku reads
-again a few seconds after wake-up.
+### Low battery warning
+
+Open **Warn at** in the tray menu and pick 10, 15, 20 or 30 %. The default is 15 %.
+MxAkku warns once per discharge. At 5 % a second, urgent warning follows.
 
 ### Command-line options
 
@@ -132,7 +149,7 @@ powershell -ExecutionPolicy Bypass -File tools\make-demo.ps1
 
 ## Troubleshooting
 
-- **Icon shows `?`**: wake the mouse and double-click the icon. Still `?`? Run
+- **Icon shows `?` or stays grey**: wake the mouse and double-click the icon. No change? Run
   `MxAkku.exe --debug` and attach `debug.txt` to an issue.
 - **Icon not visible**: open *Settings → Personalization → Taskbar → Other system tray icons*
   and switch MxAkku on.
@@ -143,7 +160,7 @@ powershell -ExecutionPolicy Bypass -File tools\make-demo.ps1
 ## Contributing
 
 Bug reports, device reports and pull requests are welcome.
-Please keep it small: one file, no dependencies.
+Please keep it small: one file, no dependencies, and the exe stays under 100 KB.
 
 ## License
 
