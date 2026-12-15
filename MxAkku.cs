@@ -15,8 +15,8 @@ using Microsoft.Win32;
 [assembly: System.Reflection.AssemblyDescription("Logitech mouse battery level in the Windows system tray")]
 [assembly: System.Reflection.AssemblyProduct("MxAkku")]
 [assembly: System.Reflection.AssemblyCopyright("Copyright (c) 2026 Jan Heinemann, MIT License")]
-[assembly: System.Reflection.AssemblyVersion("1.2.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.2.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.3.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.3.0.0")]
 
 // UI text: German on a German Windows, English everywhere else.
 static class L
@@ -386,12 +386,17 @@ class TrayApp : ApplicationContext
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run", RunName = "MxAkku";
     readonly NotifyIcon tray = new NotifyIcon();
     readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
-    const string SettingsKey = @"Software\MxAkku", DeviceValue = "Device";
-    readonly ToolStripMenuItem autostart, deviceMenu;
+    const string SettingsKey = @"Software\MxAkku", DeviceValue = "Device", WarnValue = "WarnAt";
+    static readonly int[] WarnLevels = { 10, 15, 20, 30 };
+    const int CriticalAt = 5;
+    readonly ToolStripMenuItem autostart, deviceMenu, warnMenu;
     readonly SynchronizationContext ui;
     IntPtr iconHandle = IntPtr.Zero;
     int busy;
-    bool warned;
+    bool warned, warnedCritical, chargeSeen;
+    int warnAt = LoadWarnAt();
+    BatteryInfo lastGood;                // last device shown with a known level
+    DateTime lastGoodTime;
     string selected = LoadSelection();   // device name chosen in the menu, null = first found
     List<BatteryInfo> devices = new List<BatteryInfo>();
 
@@ -403,6 +408,13 @@ class TrayApp : ApplicationContext
         deviceMenu = new ToolStripMenuItem(L.T("Device", "Gerät"));
         menu.Items.Add(deviceMenu);
         BuildDeviceMenu();
+        warnMenu = new ToolStripMenuItem(L.T("Warn at", "Warnen bei"));
+        foreach (int lvl in WarnLevels)
+        {
+            int v = lvl;
+            warnMenu.DropDownItems.Add(new ToolStripMenuItem(v + " %", null, (s, e) => SetWarnAt(v)) { Checked = v == warnAt });
+        }
+        menu.Items.Add(warnMenu);
         autostart = new ToolStripMenuItem(L.T("Start with Windows", "Mit Windows starten"), null, (s, e) => ToggleAutostart()) { Checked = IsAutostart() };
         menu.Items.Add(autostart);
         menu.Items.Add(new ToolStripSeparator());
@@ -415,7 +427,22 @@ class TrayApp : ApplicationContext
         timer.Interval = 5 * 60 * 1000;
         timer.Tick += (s, e) => Refresh();
         timer.Start();
+        SystemEvents.PowerModeChanged += OnPowerMode;
+        SystemEvents.UserPreferenceChanged += OnRedraw;
+        SystemEvents.DisplaySettingsChanged += OnRedraw;
         Refresh();
+    }
+
+    // After standby: read again a few seconds after wake-up, when the receiver is back.
+    void OnPowerMode(object s, PowerModeChangedEventArgs e)
+    {
+        if (e.Mode == PowerModes.Resume) ui.Post(_ => timer.Interval = 5000, null);
+    }
+
+    // Light/dark theme or display scaling changed: redraw the icon right away.
+    void OnRedraw(object s, EventArgs e)
+    {
+        ui.Post(_ => SetIcon(lastPercent, lastCharging, tray.Text, lastStale), null);
     }
 
     void Refresh()
@@ -467,7 +494,7 @@ class TrayApp : ApplicationContext
 
     void Select(string name)
     {
-        if (name != selected) warned = false;
+        if (name != selected) { warned = warnedCritical = chargeSeen = false; lastGood = null; }
         selected = name;
         SaveSelection(name);
         BuildDeviceMenu();
@@ -491,38 +518,110 @@ class TrayApp : ApplicationContext
         catch { }
     }
 
+    static int LoadWarnAt()
+    {
+        try
+        {
+            using (var k = Registry.CurrentUser.OpenSubKey(SettingsKey))
+            {
+                object v = k == null ? null : k.GetValue(WarnValue);
+                if (v is int && Array.IndexOf(WarnLevels, (int)v) >= 0) return (int)v;
+            }
+        }
+        catch { }
+        return 15;
+    }
+
+    void SetWarnAt(int v)
+    {
+        warnAt = v;
+        warned = false;
+        foreach (ToolStripMenuItem it in warnMenu.DropDownItems) it.Checked = it.Text == v + " %";
+        try { using (var k = Registry.CurrentUser.CreateSubKey(SettingsKey)) k.SetValue(WarnValue, v, RegistryValueKind.DWord); }
+        catch { }
+        Refresh();
+    }
+
+    // All devices on one line, the shown one first, e.g. "MX Master 3S 55 % · MX Keys 80 %"
+    string AllDevices(BatteryInfo shown)
+    {
+        var parts = new List<string>();
+        if (shown != null) parts.Add(Short(shown));
+        foreach (var d in devices) if (d != shown) parts.Add(Short(d));
+        return string.Join(" \u00B7 ", parts.ToArray());
+    }
+
+    static string Short(BatteryInfo d)
+    {
+        return d.Name + " " + (d.Percent < 0 ? "?" : d.Percent + " %") + (d.Charging ? " \u26A1" : "");
+    }
+
+    // Tooltips hold 63 characters: drop the second line first if it does not fit.
+    static string Tip(string line1, string line2)
+    {
+        string t = line1 + "\n" + line2;
+        return t.Length <= 63 ? t : line1;
+    }
+
     void Show(BatteryInfo b)
     {
         if (b == null || b.Percent < 0)
         {
             string who = b != null ? b.Name : selected;
+            timer.Interval = 60 * 1000; // try again soon
+            // Asleep: keep showing the last known level in grey
+            if (lastGood != null && (who == null || who == lastGood.Name))
+            {
+                SetIcon(lastGood.Percent, false, Tip(lastGood.Name + L.T(": last " + lastGood.Percent + " % at ", ": zuletzt " + lastGood.Percent + " % um ") + lastGoodTime.ToString("HH:mm"),
+                    L.T("Asleep or off?", "Schläft oder aus?")), true);
+                return;
+            }
             SetIcon(-1, false, who != null
                 ? who + L.T(": not reachable (asleep or off?)", ": nicht erreichbar (schläft oder aus?)")
                 : L.T("MX battery: no device found (asleep or off?)", "MX Akku: kein Gerät gefunden (schläft oder aus?)"));
-            timer.Interval = 60 * 1000; // try again soon
             return;
         }
+        lastGood = b;
+        lastGoodTime = DateTime.Now;
         timer.Interval = (b.Charging ? 1 : 5) * 60 * 1000; // every minute while charging
         int p = b.Percent;
         string state = b.Charging ? L.T(" (charging)", " (lädt)") : b.Full ? L.T(" (full)", " (voll)") : "";
-        SetIcon(p, b.Charging, b.Name + ": " + p + " %" + state + "\n" + L.T("Updated: ", "Stand: ") + DateTime.Now.ToString("HH:mm"));
+        string updated = L.T("Updated: ", "Stand: ") + DateTime.Now.ToString("HH:mm");
+        SetIcon(p, b.Charging, devices.Count > 1 ? Tip(AllDevices(b), updated) : Tip(b.Name + ": " + p + " %" + state, updated));
 
-        if (p <= 15 && !b.Charging && !warned)
+        if (p <= CriticalAt && !b.Charging && !warnedCritical)
+        {
+            tray.ShowBalloonTip(5000, L.T("Battery almost empty", "Akku gleich leer"),
+                b.Name + L.T(": only " + p + " % left. Charge now.", ": nur noch " + p + " %. Jetzt laden."), ToolTipIcon.Error);
+            warnedCritical = warned = true;
+        }
+        else if (p <= warnAt && !b.Charging && !warned)
         {
             tray.ShowBalloonTip(5000, L.T("Battery low", "Akku fast leer"),
                 b.Name + L.T(": " + p + " % left. Please charge soon.", ": noch " + p + " %. Bitte bald laden."), ToolTipIcon.Warning);
             warned = true;
         }
-        if (p > 20 || b.Charging) warned = false;
+        if (p > warnAt + 5 || b.Charging) warned = false;
+        if (p > CriticalAt + 5 || b.Charging) warnedCritical = false;
+
+        // Charging finished: say once that the cable can come off
+        if (b.Charging) chargeSeen = true;
+        else if (b.Full && chargeSeen)
+        {
+            tray.ShowBalloonTip(5000, L.T("Fully charged", "Voll geladen"),
+                b.Name + L.T(": 100 %. You can unplug the cable.", ": 100 %. Das Kabel kann ab."), ToolTipIcon.Info);
+            chargeSeen = false;
+        }
+        else if (!b.Full) chargeSeen = false;
     }
 
-    int lastPercent = -1; bool lastCharging;
+    int lastPercent = -1; bool lastCharging, lastStale;
 
-    void SetIcon(int percent, bool charging, string tip)
+    void SetIcon(int percent, bool charging, string tip, bool stale = false)
     {
-        lastPercent = percent; lastCharging = charging;
+        lastPercent = percent; lastCharging = charging; lastStale = stale;
         int size = SystemInformation.SmallIconSize.Width;
-        using (var bmp = IconPainter.Draw(size, percent, charging, IconPainter.LightTaskbar()))
+        using (var bmp = IconPainter.Draw(size, percent, charging, IconPainter.LightTaskbar(), stale))
         {
             IntPtr hNew = bmp.GetHicon();
             var old = tray.Icon;
@@ -552,6 +651,9 @@ class TrayApp : ApplicationContext
     protected override void ExitThreadCore()
     {
         timer.Stop();
+        SystemEvents.PowerModeChanged -= OnPowerMode;
+        SystemEvents.UserPreferenceChanged -= OnRedraw;
+        SystemEvents.DisplaySettingsChanged -= OnRedraw;
         tray.Visible = false;
         tray.Dispose();
         if (iconHandle != IntPtr.Zero) Native.DestroyIcon(iconHandle);
@@ -585,13 +687,15 @@ static class IconPainter
         return Color.FromArgb(229, 53, 43);
     }
 
-    public static Bitmap Draw(int size, int percent, bool charging, bool light)
+    // stale = last known level of a device that is asleep: drawn in grey
+    public static Bitmap Draw(int size, int percent, bool charging, bool light, bool stale = false)
     {
         var bmp = new Bitmap(size, size, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
         float k = size / 32f;
-        Color c = LevelColor(percent, charging);
+        Color c = LevelColor(stale ? -1 : percent, charging);
         Color empty = light ? Color.FromArgb(200, 200, 200) : Color.FromArgb(70, 70, 70);
-        Color textCol = light ? Color.FromArgb(20, 20, 20) : Color.White;
+        Color textCol = stale ? (light ? Color.FromArgb(110, 110, 110) : Color.FromArgb(160, 160, 160))
+                      : light ? Color.FromArgb(20, 20, 20) : Color.White;
 
         using (var g = Graphics.FromImage(bmp))
         {

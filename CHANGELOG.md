@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.3.0 – unreleased
+
+- **Last known level while asleep**: instead of `?`, the icon shows the last level in grey,
+  and the tooltip says when it was read.
+- **Fully charged notice**: one notification when charging is done.
+- **Warn at** menu: low battery warning at 10, 15 (default), 20 or 30 %, saved under
+  `HKCU\Software\MxAkku`. A second, urgent warning comes at 5 %.
+- **All devices in the tooltip** when more than one Logitech device answers.
+- The icon updates right away after a switch between light and dark taskbar or a scaling change,
+  and MxAkku reads again a few seconds after wake-up from standby.
+
 ## 1.2.0 – 2026-12-14
 
 - New **Device** menu: choose which Logitech device the tray icon shows, or keep

@@ -28,7 +28,9 @@ no internet.
 - **Percentage at a glance**: the number sits right in the tray icon.
 - **Colour-coded battery**: green, yellow, orange, red.
 - **Charging indicator**: blue battery with a lightning bolt.
-- **Low battery warning**: a Windows notification at 15 % or less.
+- **Low battery warning**: a Windows notification at 15 % (or 10, 20, 30 %, your choice), and a second, urgent one at 5 %.
+- **Fully charged notice**: tells you when the cable can come off.
+- **Last known level while asleep**: the icon keeps the last value in grey instead of going blank.
 - **Light and dark taskbar**: the icon follows your Windows theme.
 - **Sharp at any scaling**: drawn pixel-exact for 16, 24 and 32 px.
 - **Smart polling**: every 5 minutes, every minute while charging.
@@ -70,9 +72,9 @@ Requires Windows 10 or 11 (uses the .NET Framework 4.x that ships with Windows).
 
 | Action | Result |
 |---|---|
-| Hover the icon | Device name, battery level, charging state, time of last update |
+| Hover the icon | Device name, battery level, charging state, time of last update (all devices if you have several) |
 | Double-click | Refresh now |
-| Right-click | Menu: **Refresh now**, **Device**, **Start with Windows**, **Exit** |
+| Right-click | Menu: **Refresh now**, **Device**, **Warn at**, **Start with Windows**, **Exit** |
 
 ### Several Logitech devices?
 
@@ -81,8 +83,10 @@ battery level, for example `MX Master 3S (55 %)` and `MX Keys (80 %)`. Pick the 
 should show. The default, **Automatic (first found)**, shows the first device found.
 If the chosen device is asleep, the icon shows `?` until it wakes up.
 
-A grey `?` means the mouse did not answer. It is probably asleep or switched off.
-Move the mouse and the icon updates within a minute.
+A grey icon means the mouse did not answer. It is probably asleep or switched off. The grey
+number is the last level MxAkku saw (the tooltip says when), and a grey `?` means it has not
+seen one yet. Move the mouse and the icon updates within a minute. After standby MxAkku reads
+again a few seconds after wake-up.
 
 ### Command-line options
 
