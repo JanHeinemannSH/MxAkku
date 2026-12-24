@@ -446,6 +446,7 @@ class TrayApp : ApplicationContext
         {
             m.ImageScalingSize = new Size(Dpi.Scale(16), Dpi.Scale(16));
             m.HandleCreated += (s, e) => renderer.RoundCorners((Control)s);
+            if (m.IsHandleCreated) renderer.RoundCorners(m); // the main menu already has its window here
         }
         menu.Opening += (s, e) => renderer.Light = IconPainter.LightTaskbar();
         tray.ContextMenuStrip = menu;
@@ -941,12 +942,13 @@ class HeaderItem : ToolStripMenuItem
         Color text = light ? Color.FromArgb(20, 20, 20) : Color.White;
         Color dim = light ? Color.FromArgb(90, 90, 90) : Color.FromArgb(190, 190, 190);
         int pad = Dpi.Scale(12), w = Width - 2 * pad, y = Dpi.Scale(7);
-        const TextFormatFlags F = TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis;
+        // P without EndEllipsis: measuring with it returns the width of the shortened text
+        const TextFormatFlags P = TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine, F = P | TextFormatFlags.EndEllipsis;
         using (var bold = new Font(Font, FontStyle.Bold))
         {
-            int pw = TextRenderer.MeasureText(g, PercentText, bold, Size.Empty, F).Width;
+            int pw = TextRenderer.MeasureText(g, PercentText, bold, Size.Empty, P).Width;
             TextRenderer.DrawText(g, name, bold, new Rectangle(pad, y, w - pw - Dpi.Scale(8), bold.Height), text, F);
-            TextRenderer.DrawText(g, PercentText, bold, new Rectangle(pad + w - pw, y, pw, bold.Height), stale ? dim : text, F);
+            TextRenderer.DrawText(g, PercentText, bold, new Rectangle(pad + w - pw, y, pw, bold.Height), stale ? dim : text, P);
         }
         y += Font.Height + Dpi.Scale(5);
         g.SmoothingMode = SmoothingMode.AntiAlias;
