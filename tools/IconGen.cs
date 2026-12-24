@@ -1,9 +1,8 @@
-// Draws the program icon (app.ico): a mouse with a green battery badge.
+// Draws the program icon (app.ico): a mouse whose body is the battery (MousePicture in MxAkku.cs).
 // Run tools\make-icon.ps1 - it builds this file and writes app.ico plus docs\icon.png.
 using System;
 using System.Collections.Generic;
 using System.Drawing;
-using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
 
@@ -18,7 +17,7 @@ static class IconGen
 
         var images = new List<byte[]>();
         foreach (int s in Sizes)
-            using (var bmp = Draw(s))
+            using (var bmp = MousePicture.Draw(s, 78))
                 images.Add(s >= 128 ? Png(bmp) : Dib(bmp));
 
         // ICO file: classic 32-bit bitmaps up to 64 px, PNG for 128 and 256 px to keep the exe small
@@ -37,7 +36,7 @@ static class IconGen
             }
             foreach (var img in images) f.Write(img);
         }
-        if (png != null) using (var big = Draw(256)) big.Save(png, ImageFormat.Png);
+        if (png != null) using (var big = MousePicture.Draw(256, 78)) big.Save(png, ImageFormat.Png);
         if (args.Length > 2) Sheet(args[2]);
         Console.WriteLine("Wrote " + ico);
     }
@@ -79,78 +78,10 @@ static class IconGen
             int x = 20;
             foreach (int s in Sizes)
             {
-                using (var b = Draw(s)) { g.DrawImageUnscaled(b, x, 20); g.DrawImageUnscaled(b, x, 316); }
+                using (var b = MousePicture.Draw(s, 78)) { g.DrawImageUnscaled(b, x, 20); g.DrawImageUnscaled(b, x, 316); }
                 x += s + 20;
             }
             sheet.Save(path, ImageFormat.Png);
         }
-    }
-
-    static GraphicsPath Rounded(RectangleF r, float rad)
-    {
-        var p = new GraphicsPath(); float d = Math.Min(rad * 2, Math.Min(r.Width, r.Height));
-        p.AddArc(r.X, r.Y, d, d, 180, 90); p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
-        p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90); p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
-        p.CloseFigure(); return p;
-    }
-
-    public static Bitmap Draw(int s)
-    {
-        var bmp = new Bitmap(s, s, PixelFormat.Format32bppArgb);
-        float k = s / 256f;
-        bool tiny = s <= 24;
-        using (var g = Graphics.FromImage(bmp))
-        {
-            g.Clear(Color.Transparent);
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-
-            // mouse body
-            var body = new RectangleF(40 * k, 8 * k, 136 * k, 212 * k);
-            using (var path = Rounded(body, 68 * k))
-            {
-                using (var fill = new LinearGradientBrush(body, Color.FromArgb(92, 96, 104), Color.FromArgb(38, 40, 46), 90f))
-                    g.FillPath(fill, path);
-                using (var edge = new Pen(Color.FromArgb(150, 155, 165), Math.Max(1f, 6 * k)))
-                    g.DrawPath(edge, path);
-            }
-            if (!tiny)
-            {
-                // button split and scroll wheel
-                using (var line = new Pen(Color.FromArgb(150, 155, 165), Math.Max(1f, 5 * k)))
-                    g.DrawLine(line, 108 * k, 12 * k, 108 * k, 82 * k);
-                using (var wheel = Rounded(new RectangleF(96 * k, 34 * k, 24 * k, 44 * k), 12 * k))
-                using (var wb = new SolidBrush(Color.FromArgb(205, 210, 220)))
-                    g.FillPath(wb, wheel);
-            }
-
-            // battery badge, bottom right
-            // on tiny icons the battery is the part that must stay readable, so it gets bigger
-            float bx = (tiny ? 56 : 100) * k, by = (tiny ? 124 : 150) * k;
-            float bw = (tiny ? 176 : 132) * k, bh = (tiny ? 112 : 82) * k;
-            float nubW = (tiny ? 18 : 14) * k, nubH = (tiny ? 48 : 34) * k;
-            var outer = new RectangleF(bx, by, bw, bh);
-            using (var ring = Rounded(RectangleF.Inflate(outer, 10 * k, 10 * k), 22 * k))
-            using (var cut = new SolidBrush(Color.FromArgb(24, 24, 28)))
-                g.FillPath(cut, ring);  // dark ring separates badge from the mouse
-            var green = Color.FromArgb(126, 200, 60);
-            using (var frame = Rounded(outer, 14 * k))
-            using (var pen = new Pen(green, Math.Max(1.5f, 12 * k)))
-                g.DrawPath(pen, frame);
-            using (var gb = new SolidBrush(green))
-            {
-                g.FillRectangle(gb, bx + bw + 4 * k, by + (bh - nubH) / 2, nubW, nubH);
-                if (tiny)
-                    g.FillRectangle(gb, bx + 16 * k, by + 16 * k, bw - 32 * k, bh - 32 * k);
-                else
-                {
-                    float pad = 18 * k, gap = 8 * k;
-                    float w = (bw - 2 * pad - 3 * gap) / 4;
-                    for (int i = 0; i < 4; i++)
-                        g.FillRectangle(gb, bx + pad + i * (w + gap), by + pad, w, bh - 2 * pad);
-                }
-            }
-        }
-        return bmp;
     }
 }

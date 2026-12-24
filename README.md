@@ -17,23 +17,23 @@
 </div>
 
 Ever had your MX Master die in the middle of a meeting? MxAkku puts the battery level
-where you can see it: a small icon next to the clock, with the percentage and a
-colour-coded battery. It is one exe of about 85 KB. No Logi Options+, no installer,
+where you can see it: a small icon next to the clock, with a large percentage and a
+colour-coded level bar. It is one exe of about 85 KB. No Logi Options+, no installer,
 no background service, no internet.
 
 > *Akku* is German for "battery".
 
 ## Features
 
-- **Percentage at a glance**: the number sits right in the tray icon.
-- **Colour-coded battery**: green, yellow, orange, red. Blue with a lightning bolt while charging.
+- **Percentage at a glance**: the number fills most of the tray icon.
+- **Colour-coded level bar**: green, yellow, orange, red. Blue with a lightning bolt while charging.
 - **Low battery warning**: a Windows notification at 15 %. You can choose 10, 20 or 30 % instead.
   A second, urgent warning comes at 5 %.
 - **Fully charged notice**: tells you when the cable can come off.
 - **Last level while asleep**: the icon keeps the last known value in grey.
 - **Several devices**: pick mouse or keyboard in the **Device** menu. The tooltip lists all of them.
-- **Light and dark taskbar**: the icon follows your Windows theme and switches right away.
-- **Sharp at any scaling**: drawn pixel by pixel for 16, 24 and 32 px.
+- **Light and dark taskbar**: icon and menu follow your Windows theme and switch right away.
+- **Sharp at any scaling**: drawn at the exact size your taskbar uses, for example 16, 24 or 32 px.
 - **Start with Windows**: one click in the tray menu.
 - **Small and private**: one exe under 100 KB, no network access, no telemetry, no admin rights.
 - **English and German**: follows your Windows display language.
@@ -79,14 +79,14 @@ Requires Windows 10 or 11. MxAkku uses the .NET Framework 4.x that ships with Wi
 |---|---|
 | Hover the icon | Battery level, charging state and time of the last update. With several devices, all of them. |
 | Double-click | Refresh now |
-| Right-click | Menu: **Refresh now**, **Device**, **Warn at**, **Start with Windows**, **Exit** |
+| Right-click | Menu with the current level on top, then **Refresh now**, **Device**, **Warn at**, **Start with Windows**, **Exit** |
 
 ### What the icon shows
 
 | Icon | Meaning |
 |---|---|
-| Number with green, yellow, orange or red battery | Current battery level |
-| Blue battery with lightning bolt | Charging |
+| Number with green, yellow, orange or red bar | Current battery level |
+| Blue bar with lightning bolt | Charging |
 | Grey number | The device is asleep or off. This is the last level MxAkku read. The tooltip says when. |
 | Grey `?` | No level read yet. Move the mouse, the icon updates within a minute. |
 

@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.4.0 – unreleased
+
+- **New tray icon**: a much larger number with a slim, colour-coded level bar below.
+- **Sharp at any scaling**: MxAkku now tells Windows that it handles display scaling itself.
+  Before, Windows could enlarge a 16 px icon and blur it above 100 %.
+- **New menu**: device and level on top, light or dark like the taskbar, round corners on Windows 11.
+- **Notifications** show a mouse with the current level instead of the stock Windows symbols.
+- **New program icon**: a mouse whose body is the battery.
+
 ## 1.3.0 – 2026-12-15
 
 - **Last known level while asleep**: instead of `?`, the icon shows the last level in grey,
