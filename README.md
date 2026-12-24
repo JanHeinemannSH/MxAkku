@@ -18,7 +18,7 @@
 
 Ever had your MX Master die in the middle of a meeting? MxAkku puts the battery level
 where you can see it: a small icon next to the clock, with a large percentage and a
-colour-coded level bar. It is one exe of about 85 KB. No Logi Options+, no installer,
+colour-coded level bar. It is one exe of about 97 KB. No Logi Options+, no installer,
 no background service, no internet.
 
 > *Akku* is German for "battery".
