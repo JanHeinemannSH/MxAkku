@@ -1,8 +1,9 @@
 // MxAkku - shows the battery level of a Logitech mouse (HID++ 2.0) in the Windows system tray.
-// Build: csc /target:winexe /optimize /r:System.Windows.Forms.dll /r:System.Drawing.dll MxAkku.cs
+// Build: csc /target:winexe /optimize /r:System.Windows.Forms.dll /r:System.Drawing.dll /win32icon:app.ico /win32manifest:app.manifest MxAkku.cs
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Drawing.Text;
 using System.Globalization;
 using System.Runtime.InteropServices;
@@ -15,8 +16,8 @@ using Microsoft.Win32;
 [assembly: System.Reflection.AssemblyDescription("Logitech mouse battery level in the Windows system tray")]
 [assembly: System.Reflection.AssemblyProduct("MxAkku")]
 [assembly: System.Reflection.AssemblyCopyright("Copyright (c) 2026 Jan Heinemann, MIT License")]
-[assembly: System.Reflection.AssemblyVersion("1.3.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.3.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.4.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.4.0.0")]
 
 // UI text: German on a German Windows, English everywhere else.
 static class L
@@ -67,6 +68,22 @@ static class Native
     [DllImport("kernel32.dll")] public static extern bool ResetEvent(IntPtr h);
     [DllImport("kernel32.dll")] public static extern uint WaitForSingleObject(IntPtr h, uint ms);
     [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr h);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
+    [DllImport("user32.dll")] public static extern int GetDpiForWindow(IntPtr h); // Windows 10 1607 and later
+    [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int value, int size);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct NOTIFYICONDATA
+    {
+        public int cbSize; public IntPtr hWnd; public int uID, uFlags, uCallbackMessage; public IntPtr hIcon;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string szTip;
+        public int dwState, dwStateMask;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)] public string szInfo;
+        public int uTimeoutOrVersion;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string szInfoTitle;
+        public int dwInfoFlags; public Guid guidItem; public IntPtr hBalloonIcon;
+    }
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern bool Shell_NotifyIcon(int msg, ref NOTIFYICONDATA data);
 
     public static readonly IntPtr INVALID = new IntPtr(-1);
 }
@@ -391,7 +408,9 @@ class TrayApp : ApplicationContext
     const int CriticalAt = 5;
     readonly ToolStripMenuItem autostart, deviceMenu, warnMenu;
     readonly SynchronizationContext ui;
-    IntPtr iconHandle = IntPtr.Zero;
+    readonly HeaderItem header = new HeaderItem();
+    readonly MenuRenderer renderer = new MenuRenderer();
+    IntPtr iconHandle = IntPtr.Zero, balloonIcon = IntPtr.Zero;
     int busy;
     bool warned, warnedCritical, chargeSeen;
     int warnAt = LoadWarnAt();
@@ -403,12 +422,14 @@ class TrayApp : ApplicationContext
     public TrayApp()
     {
         ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
-        var menu = new ContextMenuStrip();
+        var menu = new ContextMenuStrip { Renderer = renderer };
+        menu.Items.Add(header);
+        menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(L.T("Refresh now", "Jetzt aktualisieren"), null, (s, e) => Refresh());
         deviceMenu = new ToolStripMenuItem(L.T("Device", "Gerät"));
         menu.Items.Add(deviceMenu);
         BuildDeviceMenu();
-        warnMenu = new ToolStripMenuItem(L.T("Warn at", "Warnen bei"));
+        warnMenu = new ToolStripMenuItem(WarnText());
         foreach (int lvl in WarnLevels)
         {
             int v = lvl;
@@ -419,8 +440,18 @@ class TrayApp : ApplicationContext
         menu.Items.Add(autostart);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(L.T("Exit", "Beenden"), null, (s, e) => ExitThread());
+        Pad(menu.Items);
+        Pad(warnMenu.DropDownItems);
+        foreach (var m in new ToolStripDropDown[] { menu, deviceMenu.DropDown, warnMenu.DropDown })
+        {
+            m.ImageScalingSize = new Size(Dpi.Scale(16), Dpi.Scale(16));
+            m.HandleCreated += (s, e) => renderer.RoundCorners((Control)s);
+            if (m.IsHandleCreated) renderer.RoundCorners(m); // the main menu already has its window here
+        }
+        menu.Opening += (s, e) => renderer.Light = IconPainter.LightTaskbar();
         tray.ContextMenuStrip = menu;
         tray.DoubleClick += (s, e) => Refresh();
+        header.Set("MxAkku", -1, false, false, L.T("Reading …", "Wird gelesen …"));
         SetIcon(-1, false, L.T("MX battery: reading …", "MX Akku: wird gelesen …"));
         tray.Visible = true;
 
@@ -490,7 +521,17 @@ class TrayApp : ApplicationContext
             items.Add(new ToolStripMenuItem(selected + L.T(" (not reachable)", " (nicht erreichbar)"), null, (s, e) => Select(selected)) { Checked = true });
         if (devices.Count == 0 && selected == null)
             items.Add(new ToolStripMenuItem(L.T("No device found", "Kein Gerät gefunden")) { Enabled = false });
+        Pad(items);
     }
+
+    // Taller rows, as in the Windows 11 menus
+    static void Pad(ToolStripItemCollection items)
+    {
+        foreach (ToolStripItem it in items)
+            if (it is ToolStripMenuItem && !(it is HeaderItem)) it.Padding = new Padding(it.Padding.Left, Dpi.Scale(3), it.Padding.Right, Dpi.Scale(3));
+    }
+
+    string WarnText() { return L.T("Warn at ", "Warnen bei ") + warnAt + " %"; }
 
     void Select(string name)
     {
@@ -536,6 +577,7 @@ class TrayApp : ApplicationContext
     {
         warnAt = v;
         warned = false;
+        warnMenu.Text = WarnText();
         foreach (ToolStripMenuItem it in warnMenu.DropDownItems) it.Checked = it.Text == v + " %";
         try { using (var k = Registry.CurrentUser.CreateSubKey(SettingsKey)) k.SetValue(WarnValue, v, RegistryValueKind.DWord); }
         catch { }
@@ -572,10 +614,13 @@ class TrayApp : ApplicationContext
             // Asleep: keep showing the last known level in grey
             if (lastGood != null && (who == null || who == lastGood.Name))
             {
+                header.Set(lastGood.Name, lastGood.Percent, false, true,
+                    L.T("Asleep or off, last read at ", "Schläft oder aus, zuletzt um ") + lastGoodTime.ToString("HH:mm"));
                 SetIcon(lastGood.Percent, false, Tip(lastGood.Name + L.T(": last " + lastGood.Percent + " % at ", ": zuletzt " + lastGood.Percent + " % um ") + lastGoodTime.ToString("HH:mm"),
                     L.T("Asleep or off?", "Schläft oder aus?")), true);
                 return;
             }
+            header.Set(who ?? L.T("No device found", "Kein Gerät gefunden"), -1, false, false, L.T("Asleep or off?", "Schläft oder aus?"));
             SetIcon(-1, false, who != null
                 ? who + L.T(": not reachable (asleep or off?)", ": nicht erreichbar (schläft oder aus?)")
                 : L.T("MX battery: no device found (asleep or off?)", "MX Akku: kein Gerät gefunden (schläft oder aus?)"));
@@ -587,17 +632,18 @@ class TrayApp : ApplicationContext
         int p = b.Percent;
         string state = b.Charging ? L.T(" (charging)", " (lädt)") : b.Full ? L.T(" (full)", " (voll)") : "";
         string updated = L.T("Updated: ", "Stand: ") + DateTime.Now.ToString("HH:mm");
+        header.Set(b.Name, p, b.Charging, false, updated + state);
         SetIcon(p, b.Charging, devices.Count > 1 ? Tip(AllDevices(b), updated) : Tip(b.Name + ": " + p + " %" + state, updated));
 
         if (p <= CriticalAt && !b.Charging && !warnedCritical)
         {
-            tray.ShowBalloonTip(5000, L.T("Battery almost empty", "Akku gleich leer"),
+            Notify(p, L.T("Battery almost empty", "Akku gleich leer"),
                 b.Name + L.T(": only " + p + " % left. Charge now.", ": nur noch " + p + " %. Jetzt laden."), ToolTipIcon.Error);
             warnedCritical = warned = true;
         }
         else if (p <= warnAt && !b.Charging && !warned)
         {
-            tray.ShowBalloonTip(5000, L.T("Battery low", "Akku fast leer"),
+            Notify(p, L.T("Battery low", "Akku fast leer"),
                 b.Name + L.T(": " + p + " % left. Please charge soon.", ": noch " + p + " %. Bitte bald laden."), ToolTipIcon.Warning);
             warned = true;
         }
@@ -608,11 +654,39 @@ class TrayApp : ApplicationContext
         if (b.Charging) chargeSeen = true;
         else if (b.Full && chargeSeen)
         {
-            tray.ShowBalloonTip(5000, L.T("Fully charged", "Voll geladen"),
+            Notify(p, L.T("Fully charged", "Voll geladen"),
                 b.Name + L.T(": 100 %. You can unplug the cable.", ": 100 %. Das Kabel kann ab."), ToolTipIcon.Info);
             chargeSeen = false;
         }
         else if (!b.Full) chargeSeen = false;
+    }
+
+    // Windows notification with the battery level as picture. NotifyIcon can only show the stock
+    // symbols, so this talks to the shell directly and falls back to NotifyIcon if that fails.
+    void Notify(int percent, string title, string text, ToolTipIcon fallback)
+    {
+        try
+        {
+            const System.Reflection.BindingFlags F = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            var window = (NativeWindow)typeof(NotifyIcon).GetField("window", F).GetValue(tray);
+            IntPtr hNew;
+            using (var bmp = MousePicture.Draw(SystemInformation.IconSize.Width, percent)) hNew = bmp.GetHicon();
+            if (balloonIcon != IntPtr.Zero) Native.DestroyIcon(balloonIcon);
+            balloonIcon = hNew;
+            var d = new Native.NOTIFYICONDATA
+            {
+                cbSize = Marshal.SizeOf(typeof(Native.NOTIFYICONDATA)),
+                hWnd = window.Handle,
+                uID = (int)typeof(NotifyIcon).GetField("id", F).GetValue(tray),
+                uFlags = 0x10,                 // NIF_INFO
+                szTip = "", szInfo = text, szInfoTitle = title,
+                dwInfoFlags = 0x4 | 0x20,      // NIIF_USER | NIIF_LARGE_ICON
+                hBalloonIcon = hNew
+            };
+            if (Native.Shell_NotifyIcon(1, ref d)) return; // NIM_MODIFY
+        }
+        catch { }
+        tray.ShowBalloonTip(5000, title, text, fallback);
     }
 
     int lastPercent = -1; bool lastCharging, lastStale;
@@ -620,7 +694,7 @@ class TrayApp : ApplicationContext
     void SetIcon(int percent, bool charging, string tip, bool stale = false)
     {
         lastPercent = percent; lastCharging = charging; lastStale = stale;
-        int size = SystemInformation.SmallIconSize.Width;
+        int size = Dpi.TrayIconSize();
         using (var bmp = IconPainter.Draw(size, percent, charging, IconPainter.LightTaskbar(), stale))
         {
             IntPtr hNew = bmp.GetHicon();
@@ -657,11 +731,59 @@ class TrayApp : ApplicationContext
         tray.Visible = false;
         tray.Dispose();
         if (iconHandle != IntPtr.Zero) Native.DestroyIcon(iconHandle);
+        if (balloonIcon != IntPtr.Zero) Native.DestroyIcon(balloonIcon);
         base.ExitThreadCore();
     }
 }
 
-// Draws the tray icon: number on top, battery with 5 bars below.
+// Display scaling. The app is system DPI aware (app.manifest), the taskbar can still have its own scaling.
+static class Dpi
+{
+    static readonly float Factor = SystemInformation.SmallIconSize.Width / 16f;
+    public static int Scale(int px) { return (int)Math.Round(px * Factor); }
+
+    public static int TrayIconSize()
+    {
+        try
+        {
+            IntPtr bar = Native.FindWindow("Shell_TrayWnd", null);
+            int dpi = bar == IntPtr.Zero ? 0 : Native.GetDpiForWindow(bar);
+            if (dpi >= 96) return (int)Math.Round(16 * dpi / 96f);
+        }
+        catch { } // Windows 10 before 1607
+        return SystemInformation.SmallIconSize.Width;
+    }
+}
+
+static class Shapes
+{
+    public static GraphicsPath Rounded(float x, float y, float w, float h, float rad)
+    {
+        var p = new GraphicsPath();
+        float d = Math.Min(rad * 2, Math.Min(w, h));
+        p.AddArc(x, y, d, d, 180, 90);
+        p.AddArc(x + w - d, y, d, d, 270, 90);
+        p.AddArc(x + w - d, y + h - d, d, d, 0, 90);
+        p.AddArc(x, y + h - d, d, d, 90, 90);
+        p.CloseFigure();
+        return p;
+    }
+
+    public static void Fill(Graphics g, Color c, float x, float y, float w, float h, float rad)
+    {
+        using (var br = new SolidBrush(c))
+        using (var path = Rounded(x, y, w, h, rad)) g.FillPath(br, path);
+    }
+
+    // Level bar with round ends. The filled part never gets shorter than its height.
+    public static void Bar(Graphics g, int x, int y, int w, int h, int percent, Color c, Color track)
+    {
+        Fill(g, track, x, y, w, h, h / 2f);
+        if (percent >= 0) Fill(g, c, x, y, Math.Max(h, (int)Math.Round(w * Math.Min(percent, 100) / 100f)), h, h / 2f);
+    }
+}
+
+// Draws the tray icon: a large number with a slim level bar below.
 static class IconPainter
 {
     public static bool LightTaskbar()
@@ -677,95 +799,243 @@ static class IconPainter
         catch { return false; }
     }
 
-    static Color LevelColor(int p, bool charging)
+    // Brighter colours on dark, darker ones on light backgrounds. p < 0 = unknown or stale: grey
+    public static Color LevelColor(int p, bool charging, bool light)
     {
-        if (p < 0) return Color.FromArgb(140, 140, 140);
-        if (charging) return Color.FromArgb(58, 155, 255);
-        if (p >= 60) return Color.FromArgb(126, 200, 60);
-        if (p >= 40) return Color.FromArgb(240, 190, 20);
-        if (p >= 20) return Color.FromArgb(242, 138, 30);
-        return Color.FromArgb(229, 53, 43);
+        if (p < 0) return light ? Color.FromArgb(122, 122, 122) : Color.FromArgb(154, 154, 154);
+        if (charging) return light ? Color.FromArgb(10, 120, 212) : Color.FromArgb(76, 180, 255);
+        if (p >= 60) return light ? Color.FromArgb(31, 157, 63) : Color.FromArgb(91, 209, 91);
+        if (p >= 40) return light ? Color.FromArgb(217, 154, 0) : Color.FromArgb(255, 200, 46);
+        if (p >= 20) return light ? Color.FromArgb(224, 108, 0) : Color.FromArgb(255, 146, 46);
+        return light ? Color.FromArgb(217, 44, 44) : Color.FromArgb(255, 80, 80);
     }
+
+    public static Color TrackColor(bool light) { return light ? Color.FromArgb(189, 189, 189) : Color.FromArgb(85, 85, 85); }
 
     // stale = last known level of a device that is asleep: drawn in grey
     public static Bitmap Draw(int size, int percent, bool charging, bool light, bool stale = false)
     {
         var bmp = new Bitmap(size, size, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-        float k = size / 32f;
-        Color c = LevelColor(stale ? -1 : percent, charging);
-        Color empty = light ? Color.FromArgb(200, 200, 200) : Color.FromArgb(70, 70, 70);
+        float k = size / 16f;
+        bool bolt = charging && percent >= 0;
         Color textCol = stale ? (light ? Color.FromArgb(110, 110, 110) : Color.FromArgb(160, 160, 160))
                       : light ? Color.FromArgb(20, 20, 20) : Color.White;
 
         using (var g = Graphics.FromImage(bmp))
         {
             g.Clear(Color.Transparent);
-            g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
 
-            // Battery (bottom)
-            int stroke = Math.Max(1, (int)Math.Round(2 * k));
-            int by = (int)Math.Round(18 * k), bh = size - by;
-            if (bh < 6) { by = size - 6; bh = 6; }
-            int pad = stroke + (size >= 24 ? (int)Math.Round(k) : 0);
-            int gap = Math.Max(1, (int)Math.Round(k));
-            int nubW = Math.Max(2, (int)Math.Round(3 * k));
-            int iwMax = size - nubW - 2 * pad;
-            // Bars must be whole pixels wide: 5 bars, 4 on very small icons
-            int n = (iwMax - 4 * gap) / 5 >= 2 ? 5 : 4;
-            int w = (iwMax - (n - 1) * gap) / n;
-            int iw = n * w + (n - 1) * gap, bw = iw + 2 * pad;
-            int bx = (size - bw - nubW) / 2;
-            using (var br = new SolidBrush(c))
-            {
-                g.FillRectangle(br, bx, by, bw, stroke);
-                g.FillRectangle(br, bx, by + bh - stroke, bw, stroke);
-                g.FillRectangle(br, bx, by, stroke, bh);
-                g.FillRectangle(br, bx + bw - stroke, by, stroke, bh);
-                int nubH = Math.Max(2, (int)Math.Round(bh * 0.45f));
-                g.FillRectangle(br, bx + bw, by + (bh - nubH) / 2, nubW, nubH);
-            }
-            int ix = bx + pad, iy = by + pad, ih = bh - 2 * pad;
-            int full = percent < 0 ? 0 : Math.Max(1, Math.Min(n, (int)Math.Ceiling(percent * n / 100.0)));
-            for (int i = 0; i < n; i++)
-                using (var br = new SolidBrush(i < full ? c : empty))
-                    g.FillRectangle(br, ix + i * (w + gap), iy, w, Math.Max(1, ih));
+            // Level bar (bottom), whole pixels high; a bit higher while charging to hold the bolt
+            int barH = (int)Math.Round((bolt ? 4 : 3) * k), barY = size - barH;
+            Shapes.Bar(g, 0, barY, size, barH, percent, LevelColor(stale ? -1 : percent, charging, light), TrackColor(light));
 
-            // Number (top), scaled to fit the free area exactly
+            // Number (top): fills the free area and may get up to 22 % narrower to stay tall
             string t = percent < 0 ? "?" : percent.ToString();
-            float areaH = by - Math.Max(1, (int)Math.Round(1.5f * k));
-            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+            float areaH = barY - Math.Max(1, (int)Math.Round((bolt ? 1.6f : 1.3f) * k));
             using (var ff = new FontFamily("Segoe UI"))
-            using (var path = new System.Drawing.Drawing2D.GraphicsPath())
+            using (var path = new GraphicsPath())
             {
                 path.AddString(t, ff, (int)FontStyle.Bold, 100f, PointF.Empty, StringFormat.GenericTypographic);
                 RectangleF r = path.GetBounds();
-                float scale = Math.Min(areaH / r.Height, size / r.Width);
-                using (var m = new System.Drawing.Drawing2D.Matrix())
+                float sx = Math.Min(areaH / r.Height, size / r.Width);
+                float sy = Math.Min(areaH / r.Height, sx / 0.78f);
+                using (var m = new Matrix())
                 {
-                    m.Translate((size - r.Width * scale) / 2f, (areaH - r.Height * scale) / 2f);
-                    m.Scale(scale, scale);
+                    m.Translate((size - r.Width * sx) / 2f, (areaH - r.Height * sy) / 2f);
+                    m.Scale(sx, sy);
                     m.Translate(-r.X, -r.Y);
                     path.Transform(m);
                 }
                 using (var br = new SolidBrush(textCol)) g.FillPath(br, path);
             }
 
-            // Lightning bolt while charging, centred on the battery
-            if (charging && percent >= 0)
+            // Lightning bolt while charging, centred on the bar. The gap around it is really
+            // transparent, so it fits any taskbar colour.
+            if (bolt)
             {
-                float h = bh * 1.1f, w2 = h * 0.62f, cx = bx + bw / 2f, cy = by + bh / 2f - bh * 0.06f;
+                float h = 4.8f * k, w = h * 0.66f, cx = size / 2f, cy = size - 2.4f * k;
                 var pts = new PointF[] {
-                    new PointF(cx + w2 * 0.15f, cy - h / 2), new PointF(cx - w2 * 0.5f, cy + h * 0.08f),
-                    new PointF(cx - w2 * 0.02f, cy + h * 0.08f), new PointF(cx - w2 * 0.15f, cy + h / 2),
-                    new PointF(cx + w2 * 0.5f, cy - h * 0.08f), new PointF(cx + w2 * 0.02f, cy - h * 0.08f) };
-                Color outline = light ? Color.FromArgb(238, 238, 238) : Color.FromArgb(32, 32, 32);
-                using (var pen = new Pen(outline, Math.Max(2f, 2.5f * k)) { LineJoin = System.Drawing.Drawing2D.LineJoin.Round })
-                    g.DrawPolygon(pen, pts);
+                    new PointF(cx + w * 0.15f, cy - h / 2), new PointF(cx - w * 0.5f, cy + h * 0.08f),
+                    new PointF(cx - w * 0.02f, cy + h * 0.08f), new PointF(cx - w * 0.15f, cy + h / 2),
+                    new PointF(cx + w * 0.5f, cy - h * 0.08f), new PointF(cx + w * 0.02f, cy - h * 0.08f) };
+                g.CompositingMode = CompositingMode.SourceCopy;
+                using (var pen = new Pen(Color.Transparent, 1.5f * k) { LineJoin = LineJoin.Round }) g.DrawPolygon(pen, pts);
+                g.CompositingMode = CompositingMode.SourceOver;
                 using (var br = new SolidBrush(textCol)) g.FillPolygon(br, pts);
             }
         }
         return bmp;
+    }
+}
+
+// Draws a mouse whose body fills up like a battery: program icon and notifications.
+static class MousePicture
+{
+    public static Bitmap Draw(int size, int percent)
+    {
+        var bmp = new Bitmap(size, size, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        float k = size / 64f;
+        bool low = percent <= 30; // 30 is the highest warning level
+        using (var g = Graphics.FromImage(bmp))
+        {
+            g.Clear(Color.Transparent);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            Body(g, 11 * k, 1 * k, 42 * k, 62 * k, 21 * k, Color.FromArgb(247, 249, 251), Color.FromArgb(185, 193, 203));
+            Body(g, 15 * k, 5 * k, 34 * k, 54 * k, 17 * k, Color.FromArgb(58, 64, 73), Color.FromArgb(28, 32, 38));
+
+            // Level, clipped by a straight cut through the inner shape
+            float top = 8 * k + 48 * k * (1 - Math.Max(0, Math.Min(percent, 100)) / 100f);
+            g.SetClip(new RectangleF(0, top, size, size - top));
+            Body(g, 18 * k, 8 * k, 28 * k, 48 * k, 14 * k,
+                low ? Color.FromArgb(255, 122, 107) : Color.FromArgb(139, 227, 106),
+                low ? Color.FromArgb(226, 52, 43) : Color.FromArgb(47, 174, 74));
+            g.ResetClip();
+
+            // Scroll wheel
+            Shapes.Fill(g, Color.FromArgb(28, 32, 38), 27 * k, 12 * k, 10 * k, 19 * k, 5 * k);
+            Shapes.Fill(g, Color.White, 29.5f * k, 14.5f * k, 5 * k, 14 * k, 2.5f * k);
+        }
+        return bmp;
+    }
+
+    static void Body(Graphics g, float x, float y, float w, float h, float rad, Color from, Color to)
+    {
+        // The brush is a little larger than the shape: gradients wrap around at their border
+        using (var br = new LinearGradientBrush(new RectangleF(x - 1, y - 1, w + 2, h + 2), from, to, 90f))
+        using (var path = Shapes.Rounded(x, y, w, h, rad)) g.FillPath(br, path);
+    }
+}
+
+// First menu row: device name, level, bar and time of the last reading. Not clickable.
+class HeaderItem : ToolStripMenuItem
+{
+    string name = "", sub = "";
+    int percent = -1;
+    bool charging, stale;
+
+    public HeaderItem() { Enabled = false; }
+
+    string PercentText { get { return percent < 0 ? "?" : percent + " %"; } }
+
+    public void Set(string name, int percent, bool charging, bool stale, string sub)
+    {
+        this.name = name; this.percent = percent; this.charging = charging; this.stale = stale; this.sub = sub;
+        // The text is never drawn. It reserves the width and is what screen readers read.
+        string line = name + "        " + PercentText;
+        Text = line.Length >= sub.Length ? line : sub;
+        AccessibleName = name + " " + PercentText + ", " + sub;
+        Invalidate();
+    }
+
+    public override Size GetPreferredSize(Size constrainingSize)
+    {
+        return new Size(base.GetPreferredSize(constrainingSize).Width, 2 * Font.Height + Dpi.Scale(28));
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        bool light = IconPainter.LightTaskbar();
+        Color text = light ? Color.FromArgb(20, 20, 20) : Color.White;
+        Color dim = light ? Color.FromArgb(90, 90, 90) : Color.FromArgb(190, 190, 190);
+        int pad = Dpi.Scale(12), w = Width - 2 * pad, y = Dpi.Scale(7);
+        // P without EndEllipsis: measuring with it returns the width of the shortened text
+        const TextFormatFlags P = TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine, F = P | TextFormatFlags.EndEllipsis;
+        using (var bold = new Font(Font, FontStyle.Bold))
+        {
+            int pw = TextRenderer.MeasureText(g, PercentText, bold, Size.Empty, P).Width;
+            TextRenderer.DrawText(g, name, bold, new Rectangle(pad, y, w - pw - Dpi.Scale(8), bold.Height), text, F);
+            TextRenderer.DrawText(g, PercentText, bold, new Rectangle(pad + w - pw, y, pw, bold.Height), stale ? dim : text, P);
+        }
+        y += Font.Height + Dpi.Scale(5);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        Shapes.Bar(g, pad, y, w, Dpi.Scale(4), percent, IconPainter.LevelColor(stale ? -1 : percent, charging, light), IconPainter.TrackColor(light));
+        g.PixelOffsetMode = PixelOffsetMode.Default;
+        g.SmoothingMode = SmoothingMode.Default;
+        y += Dpi.Scale(9);
+        TextRenderer.DrawText(g, sub, Font, new Rectangle(pad, y, w, Font.Height), dim, F);
+    }
+}
+
+// Menu in the style of Windows 11: follows the light or dark taskbar, round corners where Windows has them.
+class MenuRenderer : ToolStripProfessionalRenderer
+{
+    public bool Light;
+    bool rounded;
+
+    Color Back { get { return Light ? Color.FromArgb(249, 249, 249) : Color.FromArgb(44, 44, 44); } }
+    Color Line { get { return Light ? Color.FromArgb(220, 220, 220) : Color.FromArgb(69, 69, 69); } }
+    Color Hover { get { return Light ? Color.FromArgb(236, 236, 236) : Color.FromArgb(61, 61, 61); } }
+
+    Color TextColor(ToolStripItem it)
+    {
+        if (!it.Enabled) return Light ? Color.FromArgb(130, 130, 130) : Color.FromArgb(150, 150, 150);
+        return Light ? Color.FromArgb(20, 20, 20) : Color.White;
+    }
+
+    // Windows 11 only. Windows 10 rejects the call and the menu keeps its square border.
+    public void RoundCorners(Control menu)
+    {
+        int round = 2; // DWMWCP_ROUND
+        try { rounded = Native.DwmSetWindowAttribute(menu.Handle, 33, ref round, 4) == 0; } // DWMWA_WINDOW_CORNER_PREFERENCE
+        catch { }
+    }
+
+    protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e)
+    {
+        using (var br = new SolidBrush(Back)) e.Graphics.FillRectangle(br, e.AffectedBounds);
+    }
+
+    protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
+    {
+        if (rounded) return; // Windows draws the border along the round corners
+        using (var pen = new Pen(Line)) e.Graphics.DrawRectangle(pen, 0, 0, e.ToolStrip.Width - 1, e.ToolStrip.Height - 1);
+    }
+
+    protected override void OnRenderImageMargin(ToolStripRenderEventArgs e) { }
+
+    protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
+    {
+        if (!e.Item.Enabled || !(e.Item.Selected || e.Item.Pressed)) return;
+        int m = Dpi.Scale(4);
+        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        Shapes.Fill(e.Graphics, Hover, m, 1, e.Item.Width - 2 * m, e.Item.Height - 2, m);
+        e.Graphics.SmoothingMode = SmoothingMode.Default;
+    }
+
+    protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+    {
+        // Not base.OnRenderItemText: it switches to system colours for selected and disabled rows
+        var r = new Rectangle(e.TextRectangle.X, 0, e.TextRectangle.Width, e.Item.Height);
+        TextRenderer.DrawText(e.Graphics, e.Text, e.TextFont, r, TextColor(e.Item), e.TextFormat | TextFormatFlags.VerticalCenter);
+    }
+
+    protected override void OnRenderArrow(ToolStripArrowRenderEventArgs e)
+    {
+        float s = Dpi.Scale(4), cx = e.ArrowRectangle.X + e.ArrowRectangle.Width / 2f, cy = e.Item.Height / 2f;
+        Stroke(e.Graphics, TextColor(e.Item), new PointF(cx - s / 2, cy - s), new PointF(cx + s / 2, cy), new PointF(cx - s / 2, cy + s));
+    }
+
+    protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
+    {
+        float s = Dpi.Scale(4), cx = e.ImageRectangle.X + e.ImageRectangle.Width / 2f, cy = e.Item.Height / 2f;
+        Stroke(e.Graphics, TextColor(e.Item), new PointF(cx - s, cy), new PointF(cx - s * 0.25f, cy + s * 0.75f), new PointF(cx + s * 1.25f, cy - s * 0.8f));
+    }
+
+    static void Stroke(Graphics g, Color c, params PointF[] pts)
+    {
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        using (var pen = new Pen(c, 1.2f * Dpi.Scale(10) / 10f)) g.DrawLines(pen, pts);
+        g.SmoothingMode = SmoothingMode.Default;
+    }
+
+    protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
+    {
+        using (var pen = new Pen(Line)) e.Graphics.DrawLine(pen, 0, e.Item.Height / 2, e.Item.Width, e.Item.Height / 2);
     }
 }
 

@@ -121,10 +121,10 @@ static class DemoGen
 
                 // notifications: low battery warning, and the full charge notice added in v1.3.0
                 if (toast)
-                    Toast(g, iconFont, white, "\uE7BA", Color.FromArgb(252, 225, 0),
+                    Toast(g, white, pct,
                         "Battery low", "MX Master 3S: " + pct + " % left. Please charge soon.");
                 else if (full)
-                    Toast(g, iconFont, white, "\uE946", Color.FromArgb(76, 194, 255),
+                    Toast(g, white, pct,
                         "Fully charged", "MX Master 3S: 100 %. You can unplug the cable.");
             }
         }
@@ -132,13 +132,12 @@ static class DemoGen
     }
 
     // Draws a notification box that grows with its text, so no line runs past the border
-    static void Toast(Graphics g, Font iconFont, Brush white, string glyph, Color glyphColor, string title, string text)
+    static void Toast(Graphics g, Brush white, int pct, string title, string text)
     {
         using (var tb = new Font("Segoe UI Semibold", 19f, GraphicsUnit.Pixel))
         using (var tf = new Font("Segoe UI", 17f, GraphicsUnit.Pixel))
         using (var grey = new SolidBrush(Color.FromArgb(200, 200, 200)))
         {
-            var center = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
             float textW = Math.Max(g.MeasureString(title, tb).Width, g.MeasureString(text, tf).Width);
             int w = Math.Min(W - 48, Math.Max(380, (int)Math.Ceiling(textW) + 60 + 20));
             var r = new Rectangle(24, 22, w, 92);
@@ -146,8 +145,7 @@ static class DemoGen
             using (var fill = new SolidBrush(Color.FromArgb(40, 40, 40)))
             using (var border = new Pen(Color.FromArgb(75, 75, 75), 2))
             { g.FillPath(fill, path); g.DrawPath(border, path); }
-            using (var gb = new SolidBrush(glyphColor))
-                g.DrawString(glyph, iconFont, gb, new RectangleF(r.X + 12, r.Y + 14, 40, 40), center);
+            using (var mouse = MousePicture.Draw(48, pct)) g.DrawImage(mouse, r.X + 8, r.Y + 22, 48, 48);
             g.DrawString(title, tb, white, r.X + 60, r.Y + 16);
             g.DrawString(text, tf, grey, r.X + 60, r.Y + 50);
         }
