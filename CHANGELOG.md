@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.4.0 – unreleased
+## 1.4.0 – 2026-12-25
 
 - **New tray icon**: a much larger number with a slim, colour-coded level bar below.
 - **Sharp at any scaling**: MxAkku now tells Windows that it handles display scaling itself.

@@ -27,13 +27,14 @@ no background service, no internet.
 
 - **Percentage at a glance**: the number fills most of the tray icon.
 - **Colour-coded level bar**: green, yellow, orange, red. Blue with a lightning bolt while charging.
-- **Low battery warning**: a Windows notification at 15 %. You can choose 10, 20 or 30 % instead.
+- **Low battery warning**: a Windows notification with the level as a picture, at 15 %. You can choose 10, 20 or 30 % instead.
   A second, urgent warning comes at 5 %.
 - **Fully charged notice**: tells you when the cable can come off.
 - **Last level while asleep**: the icon keeps the last known value in grey.
 - **Several devices**: pick mouse or keyboard in the **Device** menu. The tooltip lists all of them.
 - **Light and dark taskbar**: icon and menu follow your Windows theme and switch right away.
 - **Sharp at any scaling**: drawn at the exact size your taskbar uses, for example 16, 24 or 32 px.
+- **Menu with details**: right-click for device, level and time of the last reading.
 - **Start with Windows**: one click in the tray menu.
 - **Small and private**: one exe under 100 KB, no network access, no telemetry, no admin rights.
 - **English and German**: follows your Windows display language.
@@ -154,6 +155,8 @@ powershell -ExecutionPolicy Bypass -File tools\make-demo.ps1
 - **Icon not visible**: open *Settings → Personalization → Taskbar → Other system tray icons*
   and switch MxAkku on.
 - **Wrong device shown**: right-click the icon, open **Device** and pick the right one.
+- **MxAkku no longer starts with Windows**: Windows remembers the folder of the exe. If you
+  moved it, untick and tick **Start with Windows** again.
 - **A device is missing in the Device menu**: it is probably asleep. Wake it up and
   click **Refresh now**.
 
