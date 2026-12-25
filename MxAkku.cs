@@ -537,7 +537,7 @@ class TrayApp : ApplicationContext
     {
         if (name != selected) { warned = warnedCritical = chargeSeen = false; lastGood = null; }
         selected = name;
-        SaveSelection(name);
+        SaveSetting(DeviceValue, name);
         BuildDeviceMenu();
         Show(Pick());
         Refresh();
@@ -549,14 +549,20 @@ class TrayApp : ApplicationContext
         catch { return null; }
     }
 
-    static void SaveSelection(string name)
+    // Saves a choice from the menu, null removes it. If that fails, the choice still applies until exit, so say so.
+    void SaveSetting(string valueName, object value)
     {
         try
         {
             using (var k = Registry.CurrentUser.CreateSubKey(SettingsKey))
-                if (name == null) k.DeleteValue(DeviceValue, false); else k.SetValue(DeviceValue, name);
+                if (value == null) k.DeleteValue(valueName, false); else k.SetValue(valueName, value);
         }
-        catch { }
+        catch
+        {
+            tray.ShowBalloonTip(5000, L.T("Setting not saved", "Einstellung nicht gespeichert"),
+                L.T("Windows refused to save it. Your choice only applies until MxAkku exits.",
+                    "Windows hat das Speichern verweigert. Die Auswahl gilt nur, bis MxAkku beendet wird."), ToolTipIcon.Warning);
+        }
     }
 
     static int LoadWarnAt()
@@ -579,8 +585,7 @@ class TrayApp : ApplicationContext
         warned = false;
         warnMenu.Text = WarnText();
         foreach (ToolStripMenuItem it in warnMenu.DropDownItems) it.Checked = it.Text == v + " %";
-        try { using (var k = Registry.CurrentUser.CreateSubKey(SettingsKey)) k.SetValue(WarnValue, v, RegistryValueKind.DWord); }
-        catch { }
+        SaveSetting(WarnValue, v); // an int is stored as DWORD
         Refresh();
     }
 
